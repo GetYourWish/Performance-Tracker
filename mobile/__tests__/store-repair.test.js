@@ -221,7 +221,14 @@ describe('non-truncating provider (the every-action-corrupts incident)', () => {
 
     // 'system' → 'dark' shrinks the pretty JSON by 2 bytes — the exact
     // incident shape: complete new JSON + the old document's final '}'.
-    await store.mutate((d, now) => updateSettings(d, { theme: 'dark' }, now))
+    // v1.6.0: updateSettings now appends an activity log entry (desktop
+    // parity), which GROWS the file — so the incident premise is kept with a
+    // raw shrinking mutation instead.
+    await store.mutate((d, now) => ({
+      ...d,
+      settings: { ...(d.settings || {}), theme: 'dark' },
+      meta: { ...(d.meta || {}), updatedAt: now }
+    }))
 
     const snap = store.getSnapshot()
     expect(snap.status).toBe('ready')
@@ -377,8 +384,14 @@ describe('SAF name-collision guard', () => {
     // corrupt-file recovery route — the pinned invariant is the FOLDER
     // state: no 'tracker (1).json' sibling, original document still there,
     // recovery sources available.
+    // v1.6.0: raw shrinking mutation (updateSettings now appends an
+    // activity log entry — desktop parity — and no longer shrinks the file)
     await expect(
-      store.mutate((d, now) => updateSettings(d, { theme: 'dark' }, now))
+      store.mutate((d, now) => ({
+        ...d,
+        settings: { ...(d.settings || {}), theme: 'dark' },
+        meta: { ...(d.meta || {}), updatedAt: now }
+      }))
     ).rejects.toMatchObject({ code: 'CORRUPT_FILE' })
 
     const names = folderNames(adapter)

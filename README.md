@@ -45,10 +45,14 @@ to get started.
   finished task with its full score formula; the activity log (capped at 70)
   tracks everything else that changes—tasks added, deleted or edited,
   markers, categories, settings, Working On, deadlines, threads, Randomizer
-  picks, and more.
-- **A satisfying finish (v1.5.0):** Completing a task plays a short chime and
+  picks, and more. Both apps write the same activity entries (v1.6.0).
+- **A satisfying finish (v1.5.0, reworked in v1.6.0):** Completing a task
   shows a "(Category) task completed !" popup with the day's score and a bar
-  visualizing how much of the whole daily score this task contributed.
+  visualizing how much of the whole daily score this task contributed. The
+  popup stays until you click its "Nice!" button—the chime plays on that
+  click, followed by a confetti storm scaled to the task's difficulty within
+  your Difficulties range (hardest task ≈ the whole screen, easiest ≈ a
+  light sprinkle), prepared while the popup is up so it bursts instantly.
 - **Your file, your control:** Choose where the data file lives, create manual
   backups, and use Syncthing if you want to carry the same file between devices.
 

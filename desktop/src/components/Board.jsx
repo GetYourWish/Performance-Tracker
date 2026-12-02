@@ -19,6 +19,7 @@ import CompletionPopup from './CompletionPopup'
 import CompletionCelebration from './CompletionCelebration'
 import BoardRow from './BoardRow'
 import { withActivityLog } from '../activityLog'
+import { difficultyRange } from '../confetti'
 import {
   generateId,
   getCurrentDate,
@@ -583,7 +584,12 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       categoryName: breakdown.categoryName,
       finalScore: breakdown.finalScore,
       dayBefore,
-      dayAfter: dayBefore + breakdown.finalScore
+      dayAfter: dayBefore + breakdown.finalScore,
+      // v1.6.0 — difficulty scaling for the confetti burst: the task's
+      // raw difficulty points normalized inside the Difficulties range
+      difficultyValue: breakdown.basePoints,
+      difficultyMin: difficultyRange(difficulties).min,
+      difficultyMax: difficultyRange(difficulties).max
     })
 
     setCompletionTask(null)

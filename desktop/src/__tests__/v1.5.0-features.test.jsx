@@ -12,7 +12,7 @@
 //   COMPLETION CELEBRATION:
 //     C1  completing a task shows "(Category) task completed !" with the
 //         day score, the task's points and the contribution bar share
-//     C2  the popup dismisses via its button
+//     C2  the popup dismisses via its button (v1.6.0: "Nice!")
 //     C3  the chime is safe in environments without Web Audio
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
@@ -252,10 +252,10 @@ describe('completion celebration (C1/C2/L4)', () => {
     expect(screen.getByText('Task completed !')).toBeTruthy()
   })
 
-  it('dismisses via the Nice button', () => {
+  it('dismisses via the Nice! button (the card vanishes the moment it is clicked)', () => {
     renderBoardForCompletion()
     completeFirstTask()
-    fireEvent.click(screen.getByRole('button', { name: 'Nice' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Nice!' }))
     expect(screen.queryByText('Health task completed !')).toBeNull()
   })
 })

@@ -29,8 +29,9 @@ import {
   Snackbar
 } from '../components/ui.js'
 import { inputStyle } from '../components/dialogs.js'
-import { updateSettings, addDifficulty, updateDifficulty, moveDifficulty, addCategory, updateCategory, moveCategory, clearLogs } from '../actions.js'
-import { generateId } from '@performance-tracker/core'
+import { updateSettings, addDifficulty, updateDifficulty, moveDifficulty, addCategory, updateCategory, moveCategory, clearLogs, clearActivityLogs } from '../actions.js'
+import { withActivityLog } from '../activityLog.js'
+import { generateId, ACTIVITY_KINDS, ACTIVITY_LOG_KEEP } from '@performance-tracker/core'
 import { SPACING, TYPE, ACCENTS } from '../theme.js'
 // Bundled app.json — the version of the JS bundle actually running (the
 // native versionName can be stale when the apk was rebuilt via gradlew on an
@@ -448,6 +449,11 @@ export function SettingsScreen({
   // v1.1.0 — which category's recurring editor is expanded (category id)
   const [recurringOpenKey, setRecurringOpenKey] = useState(null)
   const [confirmingClearLogs, setConfirmingClearLogs] = useState(false)
+  // v1.6.0 — the second log stream viewer (desktop Settings ▸ Logs ▸
+  // Activity Log parity): filter + clear + live count over activityLogs
+  const activityLogs = data?.activityLogs || []
+  const [activityLogFilter, setActivityLogFilter] = useState('all')
+  const [confirmingClearActivity, setConfirmingClearActivity] = useState(false)
 
   const [fatigueIncrement, setFatigueIncrement] = useState('')
   const [fatigueCap, setFatigueCap] = useState('')
@@ -507,6 +513,13 @@ export function SettingsScreen({
   const handleBackupNow = async () => {
     try {
       await store.backupNow()
+      // v1.6.0 parity (AGENT.md): manual backups are logged in the activity
+      // stream exactly like the desktop's "Backup Now" button
+      try {
+        await store.mutate((d, now) => withActivityLog(d, { kind: 'backup-created', text: null }, now))
+      } catch (e) {
+        /* the backup itself worked — the log entry is best-effort */
+      }
       setSnack('Backup saved to the app’s private .backups folder')
     } catch (e) {
       setSnack('Backup failed: ' + (e.message || e))
@@ -519,7 +532,19 @@ export function SettingsScreen({
       'Pick the Syncthing folder that contains tracker.json. The app will reload from it — nothing is moved or deleted.',
       [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Choose folder', onPress: () => onPickFolder().catch(e => setSnack('Folder pick failed: ' + (e.message || e))) }
+        {
+          text: 'Choose folder',
+          onPress: () =>
+            onPickFolder()
+              .then(() => {
+                // v1.6.0 parity (AGENT.md): data folder moves are logged like
+                // the desktop's folder picker
+                store
+                  .mutate((d, now) => withActivityLog(d, { kind: 'data-folder-moved', text: null }, now))
+                  .catch(() => {})
+              })
+              .catch(e => setSnack('Folder pick failed: ' + (e.message || e)))
+        }
       ]
     )
   }
@@ -536,6 +561,20 @@ export function SettingsScreen({
     }
     return sorted
   }, [logs, logFilter])
+
+  // v1.6.0 — activity log viewer filter (same windows as the desktop)
+  const filteredActivityLogs = React.useMemo(() => {
+    const sorted = [...activityLogs].reverse() // newest first
+    if (activityLogFilter === 'today') {
+      const todayStr = new Date().toISOString().slice(0, 10)
+      return sorted.filter(e => (e.timestamp || '').slice(0, 10) === todayStr)
+    }
+    if (activityLogFilter === 'week') {
+      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+      return sorted.filter(e => new Date(e.timestamp) >= weekAgo)
+    }
+    return sorted
+  }, [activityLogs, activityLogFilter])
 
   const themeSelection = themeValue || settings.theme || 'system'
   const flowStateColor = settings.flowStateColor || ACCENTS.flowState
@@ -866,6 +905,71 @@ export function SettingsScreen({
           />
         </SectionCard>
 
+        {/* v1.6.0 — Activity Log (desktop Settings ▸ Logs ▸ Activity Log
+            parity, user request 2026-12-02 + the AGENT.md parity rule):
+            everything tracked EXCEPT completions — task adds/deletes/edits,
+            markers, categories, difficulties, settings, Working On,
+            deadlines, threads, randomizer picks, backups and folder moves.
+            Capped at 70 entries (core ACTIVITY_LOG_KEEP). */}
+        <SectionCard theme={theme} title="Activity Log">
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACING.md }}>
+            <Text style={{ color: theme.textSecondary, ...TYPE.caption }}>
+              {activityLogs.length} / {ACTIVITY_LOG_KEEP} entries
+            </Text>
+            <View style={{ flex: 1, marginLeft: SPACING.md }}>
+              <Segmented
+                theme={theme}
+                value={activityLogFilter}
+                onChange={setActivityLogFilter}
+                options={[
+                  { label: 'All', value: 'all' },
+                  { label: 'Today', value: 'today' },
+                  { label: 'This Week', value: 'week' }
+                ]}
+                accessibilityLabel="Activity log filter"
+              />
+            </View>
+          </View>
+          <Text style={{ color: theme.textMuted, marginBottom: SPACING.md, ...TYPE.caption }}>
+            Everything tracked except completions: tasks added, deleted or edited, markers, categories, difficulties, settings, Working On, deadlines, threads, Randomizer picks, backups and data folder moves. Capped at 70 entries — the oldest are dropped.
+          </Text>
+          {filteredActivityLogs.length === 0 ? (
+            <Text style={{ color: theme.textMuted, ...TYPE.secondary }}>No activity logged yet.</Text>
+          ) : (
+            <View style={{ gap: SPACING.sm }}>
+              {filteredActivityLogs.map(entry => (
+                <View key={entry.id} style={{ backgroundColor: theme.rowFill, borderRadius: 10, padding: SPACING.md }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING.sm, flexWrap: 'wrap' }}>
+                    <Text style={{ color: theme.textMuted, ...TYPE.caption }}>
+                      {new Date(entry.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{' '}
+                      {new Date(entry.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                    </Text>
+                    <View style={{ backgroundColor: ACCENTS.flowState + '22', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2, borderWidth: 1, borderColor: ACCENTS.flowState }}>
+                      <Text style={{ color: ACCENTS.flowState, fontSize: 11 }}>
+                        {ACTIVITY_KINDS[entry.kind] || entry.kind}
+                      </Text>
+                    </View>
+                  </View>
+                  {entry.text ? (
+                    <Text style={{ color: theme.textPrimary, marginTop: 6, ...TYPE.body }} numberOfLines={2}>
+                      {entry.text}
+                    </Text>
+                  ) : null}
+                </View>
+              ))}
+            </View>
+          )}
+          <FilledButton
+            theme={theme}
+            label="Clear Activity Log"
+            icon="notification-clear-all"
+            destructive
+            disabled={activityLogs.length === 0}
+            onPress={() => setConfirmingClearActivity(true)}
+            style={{ marginTop: SPACING.md }}
+          />
+        </SectionCard>
+
         {/* Dashboard cards (desktop Dashboard tab) */}
         <SectionCard theme={theme} title="Dashboard Cards">
           <Text style={{ color: theme.textMuted, marginBottom: SPACING.md, ...TYPE.caption }}>
@@ -982,6 +1086,32 @@ export function SettingsScreen({
       >
         <Text style={{ color: theme.textSecondary, ...TYPE.body }}>
           This removes the completion history shown here and on the desktop's Logs tab. Task completions themselves are kept — only the log entries go away. This cannot be undone.
+        </Text>
+      </Dialog>
+
+      {/* v1.6.0 — Clear Activity Log confirmation (desktop parity) */}
+      <Dialog
+        theme={theme}
+        visible={confirmingClearActivity}
+        title="Clear the activity log?"
+        onClose={() => setConfirmingClearActivity(false)}
+        actions={
+          <>
+            <TextButton theme={theme} label="Cancel" onPress={() => setConfirmingClearActivity(false)} />
+            <TextButton
+              theme={theme}
+              label="Clear Activity Log"
+              destructive
+              onPress={() => {
+                setConfirmingClearActivity(false)
+                run((d, now) => clearActivityLogs(d, now))
+              }}
+            />
+          </>
+        }
+      >
+        <Text style={{ color: theme.textSecondary, ...TYPE.body }}>
+          This removes every activity entry shown here and on the desktop's Activity Log section. The tracked data itself (tasks, categories, settings) is untouched. This cannot be undone.
         </Text>
       </Dialog>
 

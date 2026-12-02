@@ -26,12 +26,15 @@ import { MaterialCommunityIcons as Icon } from '@expo/vector-icons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   calculateDayScore,
+  calculateTaskScoreBreakdown,
   getCurrentDate,
   getTaskCategory,
   sortWorkingOnByPriority
 } from '@performance-tracker/core'
 import { TopAppBar, GlassCard, IconBtn, Fab, Snackbar } from './ui.js'
 import { TaskRow, MarkerRow, withAlpha } from './rows.js'
+import { CompletionCelebration } from './CompletionCelebration.js'
+import { difficultyRange } from '../confetti.js'
 import {
   TaskTextDialog,
   CompleteDialog,
@@ -75,6 +78,10 @@ export function BoardScreen({ theme, state, store, refreshing, onRefresh, onShow
   const [workingOnOpen, setWorkingOnOpen] = useState(false)
   const [deadlineTask, setDeadlineTask] = useState(null) // task object (v1.1.0)
   const [flashKey, setFlashKey] = useState(null)
+  // v1.6.0 — the post-completion celebration popup (desktop v1.5.0 parity +
+  // the 2026-12-03 behavior: persistent until "Nice!", chime on the tap,
+  // difficulty-scaled confetti storm)
+  const [celebration, setCelebration] = useState(null)
 
   // Teleport plumbing (v1.0.11 rewrite — the v1.0.10 approach never worked
   // on device, two independent bugs):
@@ -241,10 +248,63 @@ export function BoardScreen({ theme, state, store, refreshing, onRefresh, onShow
     // no-op — the sheet is already closed
     setWorkingOnOpen(false)
     if (!task || !difficultyId) return
-    run(
-      (d, now) => completeTask(d, { taskId: task.id, difficultyId, date, note }, now),
-      `+${task.text.length > 22 ? task.text.slice(0, 22) + '…' : task.text} completed`
+
+    // v1.6.0 — compute the celebration payload BEFORE the mutation (the same
+    // breakdown inputs actions.completeTask uses): the popup mirrors the
+    // desktop's — "(Category) task completed !", the day score, this task's
+    // contribution bar share, and the difficulty scaling inputs for the
+    // confetti storm (base points normalized inside the Difficulties range).
+    const board = data?.board || []
+    const markers = data?.markers || []
+    const categories = data?.categories || []
+    const difficulties = data?.difficulties || []
+    const settings = data?.settings || {}
+    const taskIndex = board.findIndex(item => item.type === 'task' && item.taskId === task.id)
+    const category = getTaskCategory(taskIndex, board, markers, categories)
+    const completedTask = {
+      id: task.id,
+      text: task.text,
+      completion: {
+        completedDate: date,
+        completedAt: new Date().toISOString(),
+        difficultyId,
+        categoryId: category ? category.id : null,
+        note: note || ''
+      }
+    }
+    const completedThen = (data?.tasks || []).filter(
+      t => t.completion && t.completion.completedDate === date
     )
+    const breakdown = calculateTaskScoreBreakdown(
+      completedTask,
+      [...completedThen, completedTask],
+      difficulties,
+      settings.fatigueIncrement || 0.10,
+      settings.fatigueCap || 3.0,
+      categories
+    )
+    const dayBefore = calculateDayScore(
+      completedThen,
+      difficulties,
+      settings.fatigueIncrement || 0.10,
+      settings.fatigueCap || 3.0,
+      categories
+    )
+    const { min, max } = difficultyRange(difficulties)
+
+    run((d, now) => completeTask(d, { taskId: task.id, difficultyId, date, note }, now))
+      .then(() => {
+        setCelebration({
+          categoryName: breakdown.categoryName,
+          finalScore: breakdown.finalScore,
+          dayBefore,
+          dayAfter: dayBefore + breakdown.finalScore,
+          difficultyValue: breakdown.basePoints,
+          difficultyMin: min,
+          difficultyMax: max
+        })
+      })
+      .catch(() => {}) // run() already surfaced the failure snack
   }
 
   const handleDeleteTask = () => {
@@ -861,6 +921,18 @@ export function BoardScreen({ theme, state, store, refreshing, onRefresh, onShow
       />
 
       <Snackbar theme={theme} message={snack} onDone={() => setSnack(null)} />
+
+      {/* v1.6.0 — completion reward popup: "(Category) task completed !",
+          day score + contribution bar, persistent until "Nice!" (chime +
+          difficulty-scaled confetti on the tap). Works for both completion
+          paths (board row + working-on sheet). */}
+      {celebration && (
+        <CompletionCelebration
+          theme={theme}
+          celebration={celebration}
+          onDone={() => setCelebration(null)}
+        />
+      )}
     </View>
   )
 }

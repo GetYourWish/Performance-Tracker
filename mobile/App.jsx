@@ -18,6 +18,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen.js'
 import { CrashReportScreen } from './src/screens/CrashReportScreen.js'
 import { ErrorScreen } from './src/screens/ErrorScreen.js'
 import ErrorBoundary from './src/components/ErrorBoundary.js'
+import { withActivityLog } from './src/activityLog.js'
 import { materializeRecurringTasks, applyDueDeadlines, getCurrentDate, generateId } from '@performance-tracker/core'
 import {
   configureNotifications,
@@ -120,15 +121,27 @@ function AppShell() {
       today,
       now
     })
+    const taskById = new Map((withRecurring.tasks || []).map(t => [t.id, t]))
     if (added.length > 0) {
-      const taskById = new Map((withRecurring.tasks || []).map(t => [t.id, t]))
       const addedTasks = added.map(id => taskById.get(id)).filter(Boolean)
       if (addedTasks.length > 0) {
         // fire-and-forget: a notification failure must never fail the mutation
         notifyWorkingOnAdds(addedTasks).catch(() => {})
       }
     }
-    return created.length > 0 || next !== d ? next : d
+    // v1.6.0 parity (AGENT.md): the auto-adds are logged in the activity
+    // stream exactly like the desktop's daily automation does — recurring
+    // instances and deadline joins each get their own entry with the task
+    // text, so both writers keep tracker.json in agreement.
+    let out = next
+    for (const t of created) {
+      out = withActivityLog(out, { kind: 'recurring-auto-added', text: t.text }, now)
+    }
+    for (const id of added) {
+      const t = taskById.get(id)
+      if (t) out = withActivityLog(out, { kind: 'deadline-auto-added', text: t.text }, now)
+    }
+    return created.length > 0 || next !== d ? out : d
   }, [])
 
   const materializedDataRef = useRef(null)

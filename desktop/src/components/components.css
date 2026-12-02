@@ -4101,6 +4101,52 @@ button.task-deadline-chip:hover {
   color: #fff;
 }
 
+/* === v1.6.0 — difficulty-scaled confetti burst (user request 2026-12-03) ===
+   Rendered ONLY after the "Nice!" click. Every piece rises from the bottom
+   edge to above the top of the screen (≈115vh) with its own drift, spin and
+   stagger; count/size/duration come from the task's difficulty normalized
+   inside the Difficulties point range (see confetti.js) — the hardest task
+   fills almost the whole screen, the easiest gets a light sprinkle. */
+.confetti-overlay {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none; /* the celebration UI stays untouched behind it */
+  z-index: 1300;
+}
+
+.confetti-piece {
+  position: absolute;
+  bottom: -24px; /* just below the bottom edge → rises bottom-to-top */
+  border-radius: 2px;
+  opacity: 0.95;
+  will-change: transform;
+  animation-name: confetti-rise;
+  animation-timing-function: cubic-bezier(0.25, 0.6, 0.45, 1);
+  animation-fill-mode: forwards;
+}
+
+.confetti-piece-round {
+  border-radius: 999px;
+}
+
+@keyframes confetti-rise {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.95;
+  }
+  100% {
+    /* rise past the top edge, drift sideways, spin while going */
+    transform:
+      translate3d(var(--confetti-dx, 0vw), calc(-115vh - 40px), 0)
+      rotate(var(--confetti-spin, 360deg));
+    opacity: 0;
+  }
+}
+
 /* === v1.5.0 — Activity Log (the second log stream, Settings ▸ Logs) === */
 .activity-logs-section {
   margin-top: 28px;

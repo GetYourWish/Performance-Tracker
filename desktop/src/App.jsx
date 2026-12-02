@@ -8,6 +8,7 @@ import { WorkingOnMarker, WorkingOnPopup } from './components/WorkingOnMarker'
 import { DeadlineToastStack } from './components/DeadlineToast'
 import CompletionCelebration from './components/CompletionCelebration'
 import { withActivityLog } from './activityLog'
+import { difficultyRange } from './confetti'
 import {
   validateAndHealData,
   generateId,
@@ -780,7 +781,11 @@ function App() {
               categoryName: breakdown.categoryName,
               finalScore: breakdown.finalScore,
               dayBefore,
-              dayAfter: dayBefore + breakdown.finalScore
+              dayAfter: dayBefore + breakdown.finalScore,
+              // v1.6.0 — difficulty scaling for the confetti burst
+              difficultyValue: breakdown.basePoints,
+              difficultyMin: difficultyRange(appDifficulties).min,
+              difficultyMax: difficultyRange(appDifficulties).max
             })
 
             setShowWorkingOnPopup(false)
