@@ -28,7 +28,7 @@ const {
 } = require('./src/scoring')
 const { getTaskCategory } = require('./src/categories')
 const { createDefaultData } = require('./src/defaults')
-const { checkSchemaVersion, validateAndHealData } = require('./src/schema')
+const { checkSchemaVersion, validateAndHealData, COMPLETION_LOG_KEEP } = require('./src/schema')
 const {
   stripThreadSuffix,
   hasThreadSuffix,
@@ -44,6 +44,12 @@ const {
   findSectionTopIndex,
   materializeRecurringTasks
 } = require('./src/recurring')
+const {
+  ACTIVITY_LOG_KEEP,
+  ACTIVITY_KINDS,
+  appendActivityLog,
+  capActivityLog
+} = require('./src/activitylog')
 
 module.exports = {
   // ids
@@ -70,6 +76,15 @@ module.exports = {
   // schema
   checkSchemaVersion,
   validateAndHealData,
+  // completion log window — shared by every client (was 500 before v1.3.0)
+  COMPLETION_LOG_KEEP,
+  // activity (audit) log — the second log stream: everything that is
+  // tracked EXCEPT completions (they live in `logs`) and plain button
+  // clicks (not logged). Capped at ACTIVITY_LOG_KEEP (70) entries.
+  ACTIVITY_LOG_KEEP,
+  ACTIVITY_KINDS,
+  appendActivityLog,
+  capActivityLog,
   // threads (task continuations, "#N" suffixes)
   stripThreadSuffix,
   hasThreadSuffix,

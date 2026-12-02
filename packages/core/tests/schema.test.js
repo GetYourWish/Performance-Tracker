@@ -47,8 +47,11 @@ describe('validateAndHealData (Phase 2: no updatedAt churn, idempotent healing)'
   it('healing an already-valid file is byte-identical (no pointless rewrites)', () => {
     const file = createDefaultData()
     // A file as actually written by the app includes the healed-in sections
+    // (v1.3.0: activityLogs too — files written before v1.3.0 get the field
+    // added exactly once, see the migration test below)
     file.workingOn = []
     file.logs = []
+    file.activityLogs = []
     file.meta.createdAt = FIXED_TS
     file.meta.updatedAt = FIXED_TS
 
@@ -56,6 +59,22 @@ describe('validateAndHealData (Phase 2: no updatedAt churn, idempotent healing)'
     // The main process persists only when serialized output differs from what
     // was read. Healing must therefore serialize identically for clean files.
     expect(JSON.stringify(healed)).toBe(JSON.stringify(file))
+  })
+
+  it('a pre-v1.3.0 file gets activityLogs: [] added exactly ONCE (no churn)', () => {
+    const file = createDefaultData()
+    file.workingOn = []
+    file.logs = []
+    delete file.activityLogs
+    file.meta.createdAt = FIXED_TS
+    file.meta.updatedAt = FIXED_TS
+
+    const first = validateAndHealData(file)
+    expect(first.activityLogs).toEqual([])
+    // Second heal over the migrated file: byte-identical — the migration is
+    // one-shot, so the app rewrites the file once and never again.
+    const second = validateAndHealData(first)
+    expect(JSON.stringify(second)).toBe(JSON.stringify(first))
   })
 
   it('repairs a file needing healing but still preserves meta.updatedAt', () => {
@@ -87,14 +106,40 @@ describe('validateAndHealData (Phase 2: no updatedAt churn, idempotent healing)'
     expect(JSON.stringify(file)).toBe(snapshot)
   })
 
-  it('caps logs at 500 without touching updatedAt', () => {
+  it('caps logs at 20 (v1.3.0 window) without touching updatedAt', () => {
     const file = createDefaultData()
     file.meta.updatedAt = FIXED_TS
-    file.logs = Array.from({ length: 600 }, (_, i) => ({ id: `log-${i}` }))
+    file.logs = Array.from({ length: 60 }, (_, i) => ({ id: `log-${i}` }))
     const healed = validateAndHealData(file)
-    expect(healed.logs).toHaveLength(500)
-    expect(healed.logs[0].id).toBe('log-100') // newest 500 kept
+    expect(healed.logs).toHaveLength(20)
+    expect(healed.logs[0].id).toBe('log-40') // newest 20 kept
     expect(healed.meta.updatedAt).toBe(FIXED_TS)
+  })
+
+  it('initializes activityLogs to [] when missing', () => {
+    const file = createDefaultData()
+    file.meta.updatedAt = FIXED_TS
+    const healed = validateAndHealData(file)
+    expect(healed.activityLogs).toEqual([])
+    expect(healed.meta.updatedAt).toBe(FIXED_TS)
+  })
+
+  it('caps activityLogs at the newest 70 without touching updatedAt', () => {
+    const file = createDefaultData()
+    file.meta.updatedAt = FIXED_TS
+    file.activityLogs = Array.from({ length: 100 }, (_, i) => ({ id: `act-${i}` }))
+    const healed = validateAndHealData(file)
+    expect(healed.activityLogs).toHaveLength(70)
+    expect(healed.activityLogs[0].id).toBe('act-30') // newest 70 kept
+    expect(healed.meta.updatedAt).toBe(FIXED_TS)
+  })
+
+  it('leaves a healthy activityLogs array untouched (idempotent heal)', () => {
+    const file = createDefaultData()
+    file.activityLogs = [{ id: 'act-1', timestamp: FIXED_TS, kind: 'task-added', text: 'x' }]
+    const healed = validateAndHealData(file)
+    expect(healed.activityLogs).toHaveLength(1)
+    expect(healed.activityLogs[0].id).toBe('act-1')
   })
 
   it('drops workingOn ids whose tasks vanished or completed, preserving updatedAt', () => {

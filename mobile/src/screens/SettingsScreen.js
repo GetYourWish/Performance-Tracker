@@ -810,7 +810,7 @@ export function SettingsScreen({
             />
           </View>
           <Text style={{ color: theme.textMuted, marginBottom: SPACING.md, ...TYPE.caption }}>
-            Each task completion is logged with its full score calculation. Logs are capped at 500 entries.
+            Each task completion is logged with its full score calculation. Logs are capped at 20 entries.
           </Text>
           {filteredLogs.length === 0 ? (
             <Text style={{ color: theme.textMuted, ...TYPE.secondary }}>No completions logged yet.</Text>

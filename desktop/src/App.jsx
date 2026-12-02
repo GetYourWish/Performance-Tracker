@@ -6,14 +6,18 @@ import Settings from './components/Settings'
 import SetupScreen from './components/SetupScreen'
 import { WorkingOnMarker, WorkingOnPopup } from './components/WorkingOnMarker'
 import { DeadlineToastStack } from './components/DeadlineToast'
+import CompletionCelebration from './components/CompletionCelebration'
+import { withActivityLog } from './activityLog'
 import {
   validateAndHealData,
   generateId,
   calculateTaskScoreBreakdown,
+  calculateDayScore,
   checkSchemaVersion,
   materializeRecurringTasks,
   applyDueDeadlines,
-  getCurrentDate
+  getCurrentDate,
+  COMPLETION_LOG_KEEP
 } from '@performance-tracker/core'
 import './App.css'
 
@@ -33,6 +37,9 @@ function App() {
   // v1.3.0: in-app bottom-right toasts for tasks that just auto-joined
   // Working On because their deadline was reached (no Windows notification)
   const [deadlineToasts, setDeadlineToasts] = useState([])
+  // v1.5.0: the post-completion celebration payload when a task is
+  // completed from the Working On popup (Board has its own instance)
+  const [celebration, setCelebration] = useState(null)
   // v1.4.0 calendar → board handoff: set by the Calendar page's "Go to
   // Board" button. Board scrolls the task's row into view and flashes it,
   // then reports back here so the request is consumed exactly once.
@@ -309,8 +316,23 @@ function App() {
         }
       }
       if (created.length > 0 || nextData !== healedData) {
-        setData(nextData)
-        saveData(nextData)
+        // v1.5.0 activity log: today's recurring instances materialized
+        // (weekday-scheduled tasks auto-added to the board) — one entry per
+        // created task so the log shows WHAT joined the board
+        let withLogs = nextData
+        for (const t of created) {
+          withLogs = withActivityLog(withLogs, { kind: 'recurring-auto-added', text: t.text })
+        }
+        // deadline auto-adds are logged as their own kind
+        if (added.length > 0) {
+          const taskById2 = new Map((withLogs.tasks || []).map(t => [t.id, t]))
+          for (const id of added) {
+            const t = taskById2.get(id)
+            if (t) withLogs = withActivityLog(withLogs, { kind: 'deadline-auto-added', text: t.text })
+          }
+        }
+        setData(withLogs)
+        saveData(withLogs)
       }
     } catch (error) {
       console.error('Failed to apply daily automation:', error)
@@ -334,11 +356,17 @@ function App() {
     try {
       const backupPath = await window.api.backupNow()
       alert(`Backup created at: ${backupPath}`)
+      // v1.5.0 activity log: manual "Backup Now" (the automatic per-save
+      // backups are deliberately NOT logged — they would evict everything
+      // else from the 70-entry window)
+      if (dataRef.current) {
+        saveData(withActivityLog(dataRef.current, { kind: 'backup-created', text: null }))
+      }
     } catch (error) {
       console.error('Failed to create backup:', error)
       alert('Failed to create backup: ' + error.message)
     }
-  }, [])
+  }, [saveData])
 
   const handleRefresh = useCallback(async () => {
     if (refreshing) return
@@ -611,11 +639,12 @@ function App() {
             // "Clear all" = deselect every task from working on (user
             // request 2026-11-17). Mutating action → bumps meta.updatedAt.
             if (!data) return
-            saveData({
+            // v1.5.0 activity log: working on cleared
+            saveData(withActivityLog({
               ...data,
               workingOn: [],
               meta: { ...(data.meta || {}), updatedAt: new Date().toISOString() }
-            })
+            }, { kind: 'working-on-cleared', text: null }))
           }}
           onCompleteTask={({ taskId, difficultyId, date, note }) => {
             // Find task index in boardItems to determine category based on markers ONLY
@@ -721,10 +750,11 @@ function App() {
             
             const updatedWorkingOn = (data?.workingOn || []).filter(id => id !== taskId)
 
-            // Cap logs at 500 entries
+            // Cap completion logs at COMPLETION_LOG_KEEP (20) entries — user
+            // request 2026-12-02 ("cap it to 20 entries"; was 500 before v1.5.0)
             const existingLogs = data?.logs || []
-            const updatedLogs = existingLogs.length >= 500
-              ? [...existingLogs.slice(existingLogs.length - 499), logEntry]
+            const updatedLogs = existingLogs.length >= COMPLETION_LOG_KEEP
+              ? [...existingLogs.slice(existingLogs.length - (COMPLETION_LOG_KEEP - 1)), logEntry]
               : [...existingLogs, logEntry]
 
             saveData({
@@ -736,8 +766,33 @@ function App() {
               meta: { ...(data?.meta || {}), updatedAt: completedAt }
             })
 
+            // v1.5.0 — completion reward for the Working On path too: chime
+            // + "(Category) task completed !" + day-score contribution bar
+            const appSettingsForDay = data?.settings || {}
+            const dayBefore = calculateDayScore(
+              (data?.tasks || []).filter(t => t.completion && t.completion.completedDate === date),
+              appDifficulties,
+              appSettingsForDay.fatigueIncrement || 0.10,
+              appSettingsForDay.fatigueCap || 3.0,
+              appCategories
+            )
+            setCelebration({
+              categoryName: breakdown.categoryName,
+              finalScore: breakdown.finalScore,
+              dayBefore,
+              dayAfter: dayBefore + breakdown.finalScore
+            })
+
             setShowWorkingOnPopup(false)
           }}
+        />
+      )}
+
+      {/* v1.5.0 — completion reward popup (Working On completion path) */}
+      {celebration && (
+        <CompletionCelebration
+          celebration={celebration}
+          onDone={() => setCelebration(null)}
         />
       )}
     </div>

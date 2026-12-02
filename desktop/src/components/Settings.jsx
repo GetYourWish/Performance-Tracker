@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react'
-import { generateId } from '@performance-tracker/core'
+import { generateId, ACTIVITY_KINDS } from '@performance-tracker/core'
+import { withActivityLog } from '../activityLog'
 
 // Weekday labels for the recurring-task toggles. Index = JS getDay()
 // convention used by the data model (0 = Sunday … 6 = Saturday) — the same
@@ -77,7 +78,9 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
   const difficulties = data?.difficulties || []
   const categories = data?.categories || []
   const logs = data?.logs || []
+  const activityLogs = data?.activityLogs || []
   const [logFilter, setLogFilter] = useState('all')
+  const [activityLogFilter, setActivityLogFilter] = useState('all')
 
   const filteredLogs = useMemo(() => {
     const sorted = [...logs].reverse() // newest first
@@ -93,15 +96,33 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
     return sorted
   }, [logs, logFilter])
 
+  // v1.5.0 — the second log stream: activity (audit) logs, newest first.
+  // Same All/Today/This-week filter family as the completion logs.
+  const filteredActivityLogs = useMemo(() => {
+    const sorted = [...activityLogs].reverse() // newest first
+    if (activityLogFilter === 'today') {
+      const todayStr = new Date().toISOString().slice(0, 10)
+      return sorted.filter(l => l.timestamp?.slice(0, 10) === todayStr)
+    }
+    if (activityLogFilter === 'week') {
+      const now = new Date()
+      const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+      return sorted.filter(l => new Date(l.timestamp) >= weekAgo)
+    }
+    return sorted
+  }, [activityLogs, activityLogFilter])
+
   const handleSettingChange = (key, value) => {
-    onSave({
+    // v1.5.0 activity log: a tracked setting changed (theme, scoring,
+    // calendar, dashboard visibility, ...)
+    onSave(withActivityLog({
       ...data,
       settings: {
         ...settings,
         [key]: value
       },
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'settings-changed', text: key }))
   }
 
   const handleIconSwitch = async (iconId) => {
@@ -118,8 +139,10 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
       },
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
     }
+    // v1.5.0 activity log: icon theme switched (settings change)
+    const withLog = withActivityLog(updatedData, { kind: 'settings-changed', text: 'appIcon' })
     try {
-      await window.api.saveData(updatedData)
+      await window.api.saveData(withLog)
     } catch (e) {
       console.error('Failed to save icon preference:', e)
     }
@@ -137,11 +160,12 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
   const handleDifficultyUpdate = (index, field, value) => {
     const updated = [...difficulties]
     updated[index] = { ...updated[index], [field]: value }
-    onSave({
+    // v1.5.0 activity log: difficulty updated
+    onSave(withActivityLog({
       ...data,
       difficulties: updated,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'difficulty-updated', text: updated[index].label }))
   }
 
   const handleMoveDifficulty = (index, direction) => {
@@ -158,11 +182,12 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
       d.order = i
     })
     
-    onSave({
+    // v1.5.0 activity log: difficulties reordered
+    onSave(withActivityLog({
       ...data,
       difficulties: updated,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'difficulty-updated', text: updated[newIndex].label }))
   }
 
   const handleAddDifficulty = () => {
@@ -174,21 +199,23 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
       order: difficulties.length,
       active: true
     }
-    onSave({
+    onSave(withActivityLog({
       ...data,
       difficulties: [...difficulties, newDifficulty],
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'difficulty-added', text: newDifficulty.label }))
   }
 
   const handleCategoryUpdate = (index, field, value) => {
     const updated = [...categories]
     updated[index] = { ...updated[index], [field]: value }
-    onSave({
+    // v1.5.0 activity log: category updated (name, color, priority,
+    // recurring tasks, ...)
+    onSave(withActivityLog({
       ...data,
       categories: updated,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'category-updated', text: updated[index].name }))
   }
 
   const handleMoveCategory = (index, direction) => {
@@ -205,11 +232,12 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
       c.order = i
     })
     
-    onSave({
+    // v1.5.0 activity log: categories reordered
+    onSave(withActivityLog({
       ...data,
       categories: updated,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'category-updated', text: updated[newIndex].name }))
   }
 
   const handleAddCategory = () => {
@@ -221,11 +249,11 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
       active: true,
       priorityMultiplier: 1
     }
-    onSave({
+    onSave(withActivityLog({
       ...data,
       categories: [...categories, newCategory],
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'category-created', text: newCategory.name }))
   }
 
   // --- Recurring tasks (v1.1.0) -------------------------------------------
@@ -871,11 +899,12 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
                   className="action-btn"
                   onClick={() => {
                     if (window.confirm('Clear all completion logs? This cannot be undone.')) {
-                      onSave({
+                      // v1.5.0 activity log: completion logs cleared
+                      onSave(withActivityLog({
                         ...data,
                         logs: [],
                         meta: { ...data.meta, updatedAt: new Date().toISOString() }
-                      })
+                      }, { kind: 'logs-cleared', text: null }))
                     }
                   }}
                   disabled={logs.length === 0}
@@ -886,7 +915,7 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
             </div>
 
             <p className="setting-note">
-              Each task completion is logged with its full score calculation. Logs are capped at 500 entries.
+              Each task completion is logged with its full score calculation. Logs are capped at 20 entries.
             </p>
 
             {filteredLogs.length === 0 ? (
@@ -940,6 +969,74 @@ function Settings({ data, onSave, dataFile, conflicts, onBackupNow, onOpenFolder
                 ))}
               </div>
             )}
+
+            {/* v1.5.0 — the second log stream: activity (audit) logs.
+                User request 2026-12-02: "i would like to see other things
+                like the tasks added ... also any other actions done except
+                the completed tasks ... have a max of 70 tracked logs of this
+                kind." Every mutating action lands here with a kind chip; the
+                70-entry window (core ACTIVITY_LOG_KEEP) drops the oldest. */}
+            <div className="activity-logs-section">
+              <div className="logs-header">
+                <h3>
+                  Activity Log
+                  <span className="activity-log-count-chip">{activityLogs.length} / 70</span>
+                </h3>
+                <div className="logs-actions">
+                  <select
+                    value={activityLogFilter}
+                    onChange={(e) => setActivityLogFilter(e.target.value)}
+                    className="logs-filter-select"
+                  >
+                    <option value="all">All</option>
+                    <option value="today">Today</option>
+                    <option value="week">This Week</option>
+                  </select>
+                  <button
+                    className="action-btn"
+                    onClick={() => {
+                      if (window.confirm('Clear the activity log? This cannot be undone.')) {
+                        onSave(withActivityLog({
+                          ...data,
+                          activityLogs: [],
+                          meta: { ...data.meta, updatedAt: new Date().toISOString() }
+                        }, { kind: 'activity-logs-cleared', text: null }))
+                      }
+                    }}
+                    disabled={activityLogs.length === 0}
+                  >
+                    Clear Activity Log
+                  </button>
+                </div>
+              </div>
+
+              <p className="setting-note">
+                Everything tracked except completions: tasks added, deleted or edited, markers, categories,
+                difficulties, settings, Working On, deadlines, threads, Randomizer picks, backups and data
+                folder moves. Capped at 70 entries — the oldest are dropped.
+              </p>
+
+              {filteredActivityLogs.length === 0 ? (
+                <div className="logs-empty">No activity logged yet.</div>
+              ) : (
+                <div className="logs-list">
+                  {filteredActivityLogs.map(entry => (
+                    <div key={entry.id} className="activity-log-entry">
+                      <span className="activity-log-time">
+                        {new Date(entry.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{' '}
+                        {new Date(entry.timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                      <span className="activity-log-kind-chip">
+                        {ACTIVITY_KINDS[entry.kind] || entry.kind}
+                      </span>
+                      {entry.text && (
+                        <span className="activity-log-text" title={entry.text}>{entry.text}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

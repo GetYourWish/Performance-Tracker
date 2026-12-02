@@ -3940,3 +3940,229 @@ button.task-deadline-chip:hover {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
+
+/* === v1.5.0 — Completion Celebration popup + chime === */
+/* (user request 2026-12-02: "(task category) task completed !" message,
+   day score, and a horizontal bar showing the task's share of the whole
+   daily score with pointers at both ends of the segment) */
+.celebration-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1200; /* above every other popup so the reward is never buried */
+  animation: celebration-fade-in 220ms ease-out;
+}
+
+@keyframes celebration-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.celebration-popup {
+  background: var(--bg-primary);
+  padding: 26px 28px 22px;
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 420px; /* "medium sized" — deliberately smaller than modals */
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--glass-border);
+  text-align: center;
+  animation: celebration-pop 320ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+@keyframes celebration-pop {
+  0% { transform: scale(0.85); opacity: 0; }
+  60% { transform: scale(1.03); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+.celebration-title {
+  margin: 0 0 14px;
+  color: var(--text-primary);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.celebration-score-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.celebration-day-score {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.celebration-day-score strong {
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.celebration-task-chip {
+  background: var(--accent-color, #60a5fa);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 3px 12px;
+  border-radius: 999px;
+}
+
+/* The horizontal contribution bar:
+   [everything else today ▸|‾‾ this task ‾‾|◂ still empty]
+   The full track = the day total AFTER this task; the gradient segment =
+   this task's share, with pointer notches on both ends. */
+.celebration-bar {
+  position: relative;
+  height: 26px;
+  display: flex;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 0 2px 8px;
+}
+
+.celebration-bar-rest {
+  background: var(--bg-secondary);
+  height: 100%;
+}
+
+.celebration-bar-segment {
+  position: relative;
+  height: 100%;
+  background: linear-gradient(90deg,
+    var(--accent-color, #60a5fa),
+    color-mix(in srgb, var(--accent-color, #60a5fa) 55%, #ffffff));
+  animation: celebration-segment-grow 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: right center;
+}
+
+@keyframes celebration-segment-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* Pointer notches at BOTH ends of the task's segment */
+.celebration-pointer {
+  position: absolute;
+  top: 50%;
+  width: 4px;
+  height: 12px;
+  background: var(--text-primary);
+  border-radius: 2px;
+  transform: translateY(-50%);
+  box-shadow: 0 0 0 1px var(--bg-primary);
+}
+
+.celebration-pointer-left { left: 1px; }
+.celebration-pointer-right { right: 1px; }
+
+.celebration-bar-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.celebration-bar-share {
+  color: var(--accent-color, #60a5fa);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.celebration-bar-detail {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.celebration-close-btn {
+  padding: 8px 34px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.celebration-close-btn:hover {
+  background: var(--accent-color, #60a5fa);
+  border-color: var(--accent-color, #60a5fa);
+  color: #fff;
+}
+
+/* === v1.5.0 — Activity Log (the second log stream, Settings ▸ Logs) === */
+.activity-logs-section {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border-color);
+}
+
+.activity-logs-section .logs-header h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-log-count-chip {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  border-radius: 999px;
+  padding: 1px 9px;
+}
+
+.activity-log-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 9px 14px;
+  transition: border-color var(--transition-fast);
+}
+
+.activity-log-entry:hover {
+  border-color: var(--glass-border);
+}
+
+.activity-log-time {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.activity-log-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--accent-color, #60a5fa);
+  background: color-mix(in srgb, var(--accent-color, #60a5fa) 12%, transparent);
+  color: var(--accent-color, #60a5fa);
+  white-space: nowrap;
+}
+
+.activity-log-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-size: 13px;
+}

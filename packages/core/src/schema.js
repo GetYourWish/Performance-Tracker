@@ -5,6 +5,12 @@
 // treated as 1 (legacy files).
 
 const { createDefaultData } = require('./defaults')
+const { capActivityLog } = require('./activitylog')
+
+// Completion log window (user request 2026-12-02: "Logs are capped at 500
+// entries. i would like to change that and cap it to 20 entries"). Kept here
+// so every client (desktop, mobile, healing) uses the same number.
+const COMPLETION_LOG_KEEP = 20
 
 // Returns { ok: true } when the file may be loaded, or
 // { ok: false, schemaVersion, message } when it must be refused.
@@ -71,10 +77,16 @@ function validateAndHealData(data) {
   // Initialize logs array if missing
   if (!healed.logs) healed.logs = []
 
-  // Cap logs at 500 entries to prevent unbounded growth
-  if (healed.logs.length > 500) {
-    healed.logs = healed.logs.slice(healed.logs.length - 500)
+  // Cap completion logs at COMPLETION_LOG_KEEP entries (was 500 before
+  // v1.3.0 — user request 2026-12-02) to prevent unbounded growth
+  if (healed.logs.length > COMPLETION_LOG_KEEP) {
+    healed.logs = healed.logs.slice(healed.logs.length - COMPLETION_LOG_KEEP)
   }
+
+  // Initialize the activity (audit) log array if missing and cap it at
+  // the newest 70 entries (v1.3.0 — second log stream, see
+  // src/activitylog.js for the full rule set)
+  healed.activityLogs = capActivityLog(healed.activityLogs || [])
 
   // Heal workingOn: remove IDs of tasks that no longer exist or are completed
   healed.workingOn = healed.workingOn.filter(taskId => {
@@ -94,4 +106,4 @@ function validateAndHealData(data) {
   return healed
 }
 
-module.exports = { checkSchemaVersion, validateAndHealData }
+module.exports = { checkSchemaVersion, validateAndHealData, COMPLETION_LOG_KEEP }

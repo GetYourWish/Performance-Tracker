@@ -41,6 +41,14 @@ to get started.
   multiple completions on a day with a configurable fatigue multiplier.
 - **Useful reviews:** See a daily record, weekly totals, flow and category
   charts, a dashboard, and a year heatmap.
+- **Two log streams (v1.5.0):** Completion logs (capped at 20) show every
+  finished task with its full score formula; the activity log (capped at 70)
+  tracks everything else that changes—tasks added, deleted or edited,
+  markers, categories, settings, Working On, deadlines, threads, Randomizer
+  picks, and more.
+- **A satisfying finish (v1.5.0):** Completing a task plays a short chime and
+  shows a "(Category) task completed !" popup with the day's score and a bar
+  visualizing how much of the whole daily score this task contributed.
 - **Your file, your control:** Choose where the data file lives, create manual
   backups, and use Syncthing if you want to carry the same file between devices.
 
@@ -254,10 +262,14 @@ or later in Settings.
 
 - Desktop saves use an atomic write: a temporary file is written, then renamed
   into place.
-- The desktop app writes a backup on every start (plus manual **Backup Now**
-  and pre-move copies) and keeps a rolling set of the newest **30** backups
-  beside the data file in `.backups/`—the oldest is deleted automatically
-  once 30 are reached.
+- Since v1.5.0 the desktop app writes a backup after **every real data
+  change** (task added, deleted, completed, edited, settings change, ...),
+  plus on every start (and manual **Backup Now** / pre-move copies), and keeps
+  a rolling set of the newest **30** backups in the `Tracker Backups` folder
+  right next to `tracker.json`—the oldest is deleted automatically once 30
+  are reached, so you can always restore the moment right before any change
+  or sync conflict. Files are date-numbered (`tracker-<ISO timestamp>.json`),
+  so it is always clear which backup is older and which is newer.
 - Android also writes a verified temporary document and keeps its rolling
   backups (same 30-file window, same naming scheme) in app-private storage.
 - The apps validate and repair recoverable missing or malformed structure. A

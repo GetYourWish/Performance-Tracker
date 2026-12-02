@@ -27,10 +27,11 @@ let cachedIconThemes = null;
 // prevents pointless rewrites and Syncthing sync loops).
 let lastSerializedTracker = null;
 
-// Backup rotation rules (window size + EXACT file-name pattern) live in the
-// pure, unit-tested backup-utils.cjs — see that file for the user request
-// and the safety rationale ("must delete carefuly").
+// Backup rotation rules (window size + EXACT file-name pattern + folder
+// name) live in the pure, unit-tested backup-utils.cjs — see that file
+// for the user request and the safety rationale ("must delete carefuly").
 const {
+  BACKUP_DIR_NAME,
   BACKUP_KEEP,
   isBackupFileName,
   selectBackupsToDelete
@@ -132,10 +133,17 @@ async function atomicSave(filePath, data) {
   await fs.rename(tempPath, filePath);
 }
 
-// Create backups - handles non-existent file gracefully
+// Create backups - handles non-existent file gracefully.
+//
+// v1.5.0 (user request 2026-12-02): the backup folder is "Tracker
+// Backups", created right next to tracker.json, and a backup is left
+// after EVERY real data change (createBackup is called from the save-data
+// handler on every non-skipped write), on every app start, on every manual
+// "Backup Now" and before moving the data folder. Rotation keeps the
+// newest 30 date-numbered backups (see backup-utils.cjs).
 async function createBackup() {
   if (!dataFilePath) return null;
-  
+
   try {
     // Check if file exists before backing up
     try {
@@ -144,24 +152,24 @@ async function createBackup() {
       // File doesn't exist yet, nothing to backup
       return null;
     }
-    
+
     // The backup dir is ALWAYS derived from the CURRENT data file location —
     // never cached, never guessed. A wrong folder here means deleting user
     // files, so every step re-resolves and validates (user request:
     // "the folder location thing is important here to not make mistakes").
     const dataDir = path.dirname(path.resolve(dataFilePath));
-    const backupDir = path.join(dataDir, '.backups');
+    const backupDir = path.join(dataDir, BACKUP_DIR_NAME);
     await fs.mkdir(backupDir, { recursive: true });
-    
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupFileName = `tracker-${timestamp}.json`;
     const backupPath = path.join(backupDir, backupFileName);
-    
+
     await fs.copyFile(dataFilePath, backupPath);
     
     // Rotate: keep the newest BACKUP_KEEP backups. Deletion is deliberately
     // paranoid — only entries that (a) match the EXACT backup file name
-    // pattern, (b) sit directly inside the resolved .backups directory and
+    // pattern, (b) sit directly inside the resolved backup directory and
     // (c) are regular files (no symlink shenanigans) are ever unlinked.
     await pruneOldBackups(backupDir);
     
@@ -169,6 +177,56 @@ async function createBackup() {
   } catch (error) {
     console.error('Error creating backup:', error);
     throw error;
+  }
+}
+
+// One-time migration from the legacy hidden ".backups" folder to the
+// user-visible "Tracker Backups" folder (v1.5.0, user request 2026-12-02:
+// "create a Tracker Backups folder right next to the tracker.json file
+// where you keep the backups"). Moves every legacy backup file into the
+// new folder so the 30-backup rotation window keeps one unified history —
+// nothing is deleted here. Best-effort: any failure is logged and the app
+// continues with a fresh folder; the legacy folder is only removed when it
+// is empty afterwards.
+let legacyBackupMigrationDone = false;
+async function migrateLegacyBackups() {
+  if (legacyBackupMigrationDone) return;
+  legacyBackupMigrationDone = true;
+  if (!dataFilePath) return;
+
+  const dataDir = path.dirname(path.resolve(dataFilePath));
+  const legacyDir = path.join(dataDir, '.backups');
+  const newDir = path.join(dataDir, BACKUP_DIR_NAME);
+
+  try {
+    const legacyExists = await fs.access(legacyDir).then(() => true).catch(() => false);
+    if (!legacyExists) return;
+
+    await fs.mkdir(newDir, { recursive: true });
+    const entries = await fs.readdir(legacyDir);
+    const backupFiles = entries.filter(isBackupFileName);
+
+    for (const name of backupFiles) {
+      const from = path.join(legacyDir, name);
+      const to = path.join(newDir, name);
+      // Only move regular files (no directories, no symlinks)
+      const stat = await fs.lstat(from);
+      if (!stat.isFile()) continue;
+      // Never overwrite an existing file in the new folder
+      const targetExists = await fs.access(to).then(() => true).catch(() => false);
+      if (targetExists) continue;
+      await fs.rename(from, to);
+    }
+
+    // Remove the legacy folder only when it is now empty (leftover junk is
+    // left in place — never delete user files we do not understand)
+    const remaining = await fs.readdir(legacyDir);
+    if (remaining.length === 0) {
+      await fs.rmdir(legacyDir);
+    }
+    console.log(`Migrated ${backupFiles.length} legacy backups to "${BACKUP_DIR_NAME}"`);
+  } catch (e) {
+    console.warn('Legacy backup migration skipped:', e.message);
   }
 }
 
@@ -221,9 +279,24 @@ async function setupWatcher() {
     interval: FILE_POLL_INTERVAL_MS,
     ignored: (filePath) => {
       // Ignore temporary files created by our atomic save
-      return filePath.includes('.tmp') || 
-             filePath.includes('~') ||
-             filePath.endsWith('.bak');
+      if (filePath.includes('.tmp') ||
+          filePath.includes('~') ||
+          filePath.endsWith('.bak')) {
+        return true;
+      }
+      // v1.5.0: the backup folder next to tracker.json changes on every
+      // save — watching it would only burn CPU (polling mode scans the whole
+      // data dir), and nothing there is ever the data file itself. Matched
+      // as a PATH SEGMENT (not a raw substring) so a data folder that merely
+      // contains the words in its own name is not accidentally ignored.
+      const normal = String(filePath).replace(/\\/g, '/');
+      if (normal.endsWith(`/${BACKUP_DIR_NAME}`) || normal.includes(`/${BACKUP_DIR_NAME}/`)) {
+        return true;
+      }
+      if (normal.endsWith('/.backups') || normal.includes('/.backups/')) {
+        return true;
+      }
+      return false;
     }
   });
 
@@ -362,6 +435,12 @@ ipcMain.handle('load-data', async () => {
 // No additional debounce needed — avoids double-timer overhead.
 // Anti-churn: skip the disk write entirely when content is identical to the
 // last known content (no-change-no-write).
+// v1.5.0 (user request 2026-12-02): every REAL write (task added, deleted,
+// completed, edited, settings change, ... anything tracked) now leaves a
+// backup right after it lands on disk, so the user always has plenty of
+// restore points to pick the moment right before any conflict. Rotation
+// (keep newest 30, delete oldest) runs inside createBackup; a backup
+// failure is logged but never blocks the save itself.
 ipcMain.handle('save-data', async (event, data) => {
   if (!dataFilePath) {
     await initializeDataPath();
@@ -375,6 +454,11 @@ ipcMain.handle('save-data', async (event, data) => {
     await atomicSave(dataFilePath, data);
     lastSerializedTracker = incoming;
     isExternalWrite = false;
+    // Backup after every real change — fire-and-forget on purpose: a slow
+    // or failing backup must never delay or fail the save.
+    createBackup().catch(err => {
+      console.error('Post-save backup failed (save continues):', err.message);
+    });
   } catch (error) {
     isExternalWrite = false;
     console.error('Error during save:', error);
@@ -660,6 +744,16 @@ app.whenReady().then(async () => {
   if (!dataFilePath) {
     await initializeDataPath();
   }
+
+  // v1.5.0: move legacy .backups files into the new "Tracker Backups"
+  // folder (no-op when there is no legacy folder). Runs BEFORE the startup
+  // backup so rotation sees one unified history. Never blocks startup.
+  try {
+    await migrateLegacyBackups();
+  } catch (e) {
+    console.warn('Legacy backup migration failed (app continues):', e.message);
+  }
+
   // Only start watcher if the user hasn't opted out
   if (watcherEnabled) {
     await setupWatcher();
@@ -668,7 +762,10 @@ app.whenReady().then(async () => {
   // Automatic backup on EVERY app start (user request 2026-11-17: "make
   // the app leave back up each time"). Runs after the data path is known;
   // failure must never block startup. Rotation to the newest 30 happens
-  // inside createBackup.
+  // inside createBackup. Since v1.5.0 backups are ALSO created after
+  // every real save (see the save-data handler) — the startup backup is
+  // the safety net for changes made by OTHER devices while the app was
+  // closed.
   try {
     const backupPath = await createBackup();
     if (backupPath) {

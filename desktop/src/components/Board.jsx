@@ -16,14 +16,18 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
 import CompletionPopup from './CompletionPopup'
+import CompletionCelebration from './CompletionCelebration'
 import BoardRow from './BoardRow'
+import { withActivityLog } from '../activityLog'
 import {
   generateId,
   getCurrentDate,
   getTaskCategory,
   calculateTaskScoreBreakdown,
+  calculateDayScore,
   createThreadContinuation,
-  hasThreadSuffix
+  hasThreadSuffix,
+  COMPLETION_LOG_KEEP
 } from '@performance-tracker/core'
 
 // Simple category chip with + button to add marker
@@ -247,6 +251,9 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
   const [editingTask, setEditingTask] = useState(null)
   const [newTaskText, setNewTaskText] = useState('')
   const [completionTask, setCompletionTask] = useState(null)
+  // v1.5.0: the post-completion celebration popup payload (category name,
+  // task score, day score before/after). Null = no popup.
+  const [celebration, setCelebration] = useState(null)
   const [draggingItem, setDraggingItem] = useState(null)
   const [deleteTask, setDeleteTask] = useState(null)
   const [selectedItems, setSelectedItems] = useState([])
@@ -340,12 +347,13 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
 
     setNewTaskText('')
 
-    onSave({
+    // v1.5.0 activity log: task added (completions stay in `logs`)
+    onSave(withActivityLog({
       ...data,
       tasks: updatedTasks,
       board: updatedBoard,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'task-added', text: newTask.text }))
   }, [newTaskText, data.tasks, boardItems, data, onSave])
 
   const handleKeyDown = (e) => {
@@ -379,28 +387,31 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       return t
     })
 
-    onSave({
+    // v1.5.0 activity log: task edited
+    onSave(withActivityLog({
       ...data,
       tasks: updatedTasks,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'task-edited', text: newText }))
   }, [data, onSave])
 
   const handleDeleteTask = useCallback((taskId) => {
+    const deletedText = (data.tasks || []).find(t => t.id === taskId)?.text || null
     const updatedTasks = data.tasks.filter(t => t.id !== taskId)
-    const updatedBoard = boardItems.filter(item => 
+    const updatedBoard = boardItems.filter(item =>
       !(item.type === 'task' && item.taskId === taskId)
     )
     // Remove from workingOn if present
     const updatedWorkingOn = (data.workingOn || []).filter(id => id !== taskId)
 
-    onSave({
+    // v1.5.0 activity log: task deleted
+    onSave(withActivityLog({
       ...data,
       tasks: updatedTasks,
       board: updatedBoard,
       workingOn: updatedWorkingOn,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'task-deleted', text: deletedText }))
   }, [data.tasks, boardItems, data.workingOn, data, onSave])
 
   const handleMoveItem = useCallback((itemId, direction) => {
@@ -419,12 +430,13 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
     const temp = newBoard[itemIndex]
     newBoard[itemIndex] = newBoard[newIndex]
     newBoard[newIndex] = temp
-    
-    onSave({
+
+    // v1.5.0 activity log: item moved up/down on the board
+    onSave(withActivityLog({
       ...data,
       board: newBoard,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'board-reordered', text: null }))
   }, [boardItems, data, onSave])
 
   const handleCompleteClick = useCallback((task) => {
@@ -537,10 +549,11 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
     // Remove from workingOn if present
     const updatedWorkingOn = (data.workingOn || []).filter(id => id !== completionData.taskId)
 
-    // Cap logs at 500 entries
+    // Cap completion logs at COMPLETION_LOG_KEEP (20) entries — user request
+    // 2026-12-02 ("cap it to 20 entries"; was 500 before v1.5.0)
     const existingLogs = data.logs || []
-    const updatedLogs = existingLogs.length >= 500
-      ? [...existingLogs.slice(existingLogs.length - 499), logEntry]
+    const updatedLogs = existingLogs.length >= COMPLETION_LOG_KEEP
+      ? [...existingLogs.slice(existingLogs.length - (COMPLETION_LOG_KEEP - 1)), logEntry]
       : [...existingLogs, logEntry]
 
     onSave({
@@ -550,6 +563,27 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       workingOn: updatedWorkingOn,
       logs: updatedLogs,
       meta: { ...data.meta, updatedAt: completedAt }
+    })
+
+    // v1.5.0 — the reward moment (user request 2026-12-02): chime +
+    // "(Category) task completed !" popup with the day-score contribution
+    // bar. dayBefore = the day total WITHOUT this task; the segment shows
+    // this task's share of the total AFTER it (e.g. +15 on a 45-pt day →
+    // 25% of the 60-pt bar).
+    const fatigueIncrement = settings.fatigueIncrement || 0.10
+    const fatigueCap = settings.fatigueCap || 3.0
+    const dayBefore = calculateDayScore(
+      data.tasks.filter(t => t.completion && t.completion.completedDate === completionData.date),
+      difficulties,
+      fatigueIncrement,
+      fatigueCap,
+      categories
+    )
+    setCelebration({
+      categoryName: breakdown.categoryName,
+      finalScore: breakdown.finalScore,
+      dayBefore,
+      dayAfter: dayBefore + breakdown.finalScore
     })
 
     setCompletionTask(null)
@@ -563,13 +597,15 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
     } else {
       newWorkingOn = [...currentWorkingOn, itemId]
     }
-    
-    onSave({
+
+    // v1.5.0 activity log: working on added / removed
+    const kind = currentWorkingOn.includes(itemId) ? 'working-on-removed' : 'working-on-added'
+    onSave(withActivityLog({
       ...data,
       workingOn: newWorkingOn,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
-  }, [data, onSave])
+    }, { kind, text: tasks.find(t => t.id === itemId)?.text || null }))
+  }, [data, onSave, tasks])
 
   const handleSelectItem = useCallback((itemId, modifierKey) => {
     // Determine which modifier is configured in settings
@@ -668,17 +704,25 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
     if (typeof category.note === 'string' && category.note.trim() !== '') {
       newMarker.note = category.note
     }
-    onSave({
+    // v1.5.0 activity log: marker added
+    onSave(withActivityLog({
       ...data,
       markers: [...markers, newMarker],
       board: [...boardItems, { type: 'marker', markerId: newMarker.id }],
       meta: { ...data.meta, updatedAt: now }
-    })
+    }, { kind: 'marker-added', text: category.name }))
   }, [data, markers, boardItems, onSave])
 
   const handleCreateCategory = useCallback((updatedCategories) => {
-    onSave({ ...data, categories: updatedCategories, meta: { ...data.meta, updatedAt: new Date().toISOString() } })
-  }, [data, onSave])
+    // v1.5.0 activity log: category created (text = the newest category's
+    // name — the sidebar creates exactly one at a time, inserted at top)
+    const created = updatedCategories.find(c => !categories.some(e => e.id === c.id))
+    onSave(withActivityLog({
+      ...data,
+      categories: updatedCategories,
+      meta: { ...data.meta, updatedAt: new Date().toISOString() }
+    }, { kind: 'category-created', text: created?.name || null }))
+  }, [data, categories, onSave])
 
   const handleNavigateToCategory = useCallback((category) => {
     // Find the first marker of this category on the board
@@ -718,11 +762,16 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
     const randomId = pool[Math.floor(Math.random() * pool.length)]
 
     if (!currentWorkingOn.includes(randomId)) {
-      onSave({
+      const updatedData = {
         ...data,
         workingOn: [...currentWorkingOn, randomId],
         meta: { ...data.meta, updatedAt: new Date().toISOString() }
-      })
+      }
+      // v1.5.0 activity log: randomizer picked a task into Working On
+      onSave(withActivityLog(updatedData, {
+        kind: 'randomizer-pick',
+        text: tasks.find(t => t.id === randomId)?.text || null
+      }))
     }
 
     setTimeout(() => {
@@ -770,12 +819,14 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       ...boardItems.slice(insertIndex + 1)
     ]
 
-    onSave({
+    // v1.5.0 activity log: task added below a marker (empty text — it is
+    // about to be typed; the follow-up edit logs the final text)
+    onSave(withActivityLog({
       ...data,
       tasks: [...data.tasks, newTask],
       board: updatedBoard,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'task-added', text: null }))
 
     // Enter edit mode immediately so the user can start typing
     setEditingTask(newTask.id)
@@ -814,7 +865,12 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
         insertIndex = anchor === -1 ? remainingBoardItems.length : anchor + 1
       }
       remainingBoardItems.splice(insertIndex, 0, ...selectedBoardItems)
-      onSave({ ...data, board: remainingBoardItems, meta: { ...data.meta, updatedAt: new Date().toISOString() } })
+      // v1.5.0 activity log: multi-item drag reorder
+      onSave(withActivityLog({
+        ...data,
+        board: remainingBoardItems,
+        meta: { ...data.meta, updatedAt: new Date().toISOString() }
+      }, { kind: 'board-reordered', text: `${selectedItems.length} items` }))
     } else {
       let targetIndex
       if (indicatorId === 'insert-top') targetIndex = 0
@@ -827,7 +883,12 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       const [removed] = newBoard.splice(draggedIndex, 1)
       const adjusted = targetIndex > draggedIndex ? targetIndex - 1 : targetIndex
       newBoard.splice(adjusted, 0, removed)
-      onSave({ ...data, board: newBoard, meta: { ...data.meta, updatedAt: new Date().toISOString() } })
+      // v1.5.0 activity log: single-item drag reorder
+      onSave(withActivityLog({
+        ...data,
+        board: newBoard,
+        meta: { ...data.meta, updatedAt: new Date().toISOString() }
+      }, { kind: 'board-reordered', text: null }))
     }
 
     setSelectedItems([])
@@ -895,13 +956,13 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
         updatedBoard = [{ type: 'marker', markerId: newMarker.id }, ...boardItems]
       }
 
-      onSave({
+      onSave(withActivityLog({
         ...data,
         categories: updatedCategories,
         markers: updatedMarkers,
         board: updatedBoard,
         meta: { ...data.meta, updatedAt: new Date().toISOString() }
-      })
+      }, { kind: 'category-created', text: newCategory.name }))
       return
     }
     
@@ -937,12 +998,12 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
         updatedBoard = [{ type: 'marker', markerId: newMarker.id }, ...boardItems]
       }
 
-      onSave({
+      onSave(withActivityLog({
         ...data,
         markers: updatedMarkers,
         board: updatedBoard,
         meta: { ...data.meta, updatedAt: new Date().toISOString() }
-      })
+      }, { kind: 'marker-added', text: categoryObj.name }))
       return
     }
     
@@ -976,32 +1037,40 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       updatedBoard = [...boardItems, { type: 'marker', markerId: newMarker.id }]
     }
 
-    onSave({
+    // v1.5.0 activity log: marker dropped onto the board (category name
+    // resolved from the marker factory's source when available)
+    const fallbackCategoryName = (categories.find(c => c.id === categoryId)?.name) || null
+    onSave(withActivityLog({
       ...data,
       markers: updatedMarkers,
       board: updatedBoard,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
+    }, { kind: 'marker-added', text: fallbackCategoryName }))
   }, [data, markers, boardItems, categories, onSave])
 
   const handleDeleteMarker = useCallback((markerId) => {
+    // v1.5.0: resolve the deleted marker's CATEGORY name for the activity log
+    const deletedMarker = markers.find(m => m.id === markerId)
+    const deletedCategoryName = deletedMarker
+      ? (categories.find(c => c.id === deletedMarker.categoryId)?.name || null)
+      : null
     const updatedMarkers = markers.filter(m => m.id !== markerId)
-    const updatedBoard = boardItems.filter(item => 
+    const updatedBoard = boardItems.filter(item =>
       !(item.type === 'marker' && item.markerId === markerId)
     )
 
-    onSave({
+    // v1.5.0 activity log: marker deleted
+    onSave(withActivityLog({
       ...data,
       markers: updatedMarkers,
       board: updatedBoard,
       meta: { ...data.meta, updatedAt: new Date().toISOString() }
-    })
-  }, [markers, boardItems, data, onSave])
+    }, { kind: 'marker-deleted', text: deletedCategoryName }))
+  }, [markers, boardItems, data, onSave, categories])
 
   const handleUpdateMarkerNote = useCallback((markerId, note) => {
     const now = new Date().toISOString()
     const trimmed = note.trim()
-
     // v1.1.0 — the note applies to ALL markers of the same category (user
     // request 2026-11-17: "make the category note apply to all markers of the
     // same category wihtout me having to add it everytime"). The edited
@@ -1035,7 +1104,11 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       )
     }
 
-    onSave(nextData)
+    // v1.5.0 activity log: marker note updated (applies to the category)
+    const noteCategoryName = targetCategoryId
+      ? (categories.find(c => c.id === targetCategoryId)?.name || null)
+      : null
+    onSave(withActivityLog(nextData, { kind: 'marker-note-updated', text: noteCategoryName }))
   }, [markers, categories, data, onSave])
 
   // v1.1.0 — "threads": create a continuation task for work that spans more
@@ -1066,12 +1139,13 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       ...boardItems.slice(insertIndex)
     ]
 
-    onSave({
+    // v1.5.0 activity log: thread continuation created
+    onSave(withActivityLog({
       ...data,
       tasks: [...allTasks, newTask],
       board: updatedBoard,
       meta: { ...data.meta, updatedAt: now }
-    })
+    }, { kind: 'thread-created', text: newTask.text }))
   }, [data, boardItems, onSave])
 
   // v1.1.0 — DEADLINES: set or clear a task's deadline ('YYYY-MM-DD'; empty
@@ -1086,11 +1160,15 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
       else delete next.deadline // clear = the key is gone entirely
       return next
     })
-    onSave({
+    // v1.5.0 activity log: deadline set / cleared
+    onSave(withActivityLog({
       ...data,
       tasks: updatedTasks,
       meta: { ...data.meta, updatedAt: now }
-    })
+    }, {
+      kind: deadline ? 'deadline-set' : 'deadline-cleared',
+      text: data.tasks.find(t => t.id === taskId)?.text || null
+    }))
   }, [data, onSave])
 
 
@@ -1420,6 +1498,15 @@ function Board({ data, onSave, focusRequest, onFocusHandled }) {
           difficulties={difficulties}
           onConfirm={handleCompletionConfirm}
           onCancel={() => setCompletionTask(null)}
+        />
+      )}
+
+      {/* v1.5.0 — the completion reward: chime + "(Category) task
+          completed !" + day-score contribution bar. Auto-dismisses. */}
+      {celebration && (
+        <CompletionCelebration
+          celebration={celebration}
+          onDone={() => setCelebration(null)}
         />
       )}
 

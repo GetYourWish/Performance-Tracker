@@ -190,7 +190,11 @@ function sampleData() {
     board: [],
     tasks: [],
     workingOn: [],
-    logs: []
+    logs: [],
+    // v1.3.0 core healing adds activityLogs; including it keeps this
+    // fixture byte-stable across heal so the length-sensitive repair
+    // tests ('system' -> 'dark' = 2 bytes SHORTER) keep their premise.
+    activityLogs: []
   }
 }
 

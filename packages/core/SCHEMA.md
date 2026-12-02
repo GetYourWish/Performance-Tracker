@@ -197,12 +197,14 @@ within a priority, uncategorized last) — the persisted array keeps its stack
 semantics so healing and sync stay untouched. The desktop popup also offers
 "Clear all" (empties the array — deselects every task from working on).
 
-### `logs` — array, capped at 500
+### `logs` — array, capped at 20
 
 Completion audit trail; **every entry is appended by the completing client at
 completion time**. Newest entries have the newest timestamps; when the cap is
-exceeded the oldest entries are dropped (desktop keeps the newest 500 on both
-save and heal).
+exceeded the oldest entries are dropped (desktop keeps the newest 20 on both
+save and heal; the window was 500 before v1.3.0 — user request 2026-12-02:
+"cap it to 20 entries"). The constant is exported from core as
+`COMPLETION_LOG_KEEP`.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -215,6 +217,27 @@ save and heal).
 | `fatigueMultiplier` | number | Fatigue multiplier applied |
 | `basePoints` | number | Difficulty score |
 | `finalScore` | number | `round(basePoints × fatigueMultiplier × priorityMultiplier, 2)` |
+
+### `activityLogs` — array, capped at 70 (v1.3.0)
+
+The SECOND log stream — the activity (audit) trail. User request
+2026-12-02: "i would like to see other things like the tasks added ... also
+any other actions done except the completed tasks since we already have a
+logging for it and clicking on buttons around the app but the rest should go
+there, have a max of 70 tracked logs of this kind." Everything tracked that
+is NOT a completion and NOT a plain navigation click lands here: tasks
+added / deleted / edited, threads, deadlines, markers, categories,
+difficulties, settings changes, Working-On changes, Randomizer picks, board
+reorders, recurring / deadline auto-adds, manual backups, data folder
+moves, and log clears. Pure helpers live in core (`appendActivityLog`,
+`capActivityLog`, `ACTIVITY_LOG_KEEP`, `ACTIVITY_KINDS`).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string (uuid v4) | Entry id |
+| `timestamp` | ISO timestamp | Action instant |
+| `kind` | string | One of the canonical `ACTIVITY_KINDS` (e.g. `task-added`, `marker-deleted`, `settings-changed`, `randomizer-pick`, ...) |
+| `text` | string \| `null` | The subject of the action (task text, category name, setting key...), when one exists |
 
 ---
 
@@ -258,7 +281,9 @@ Healing is **idempotent** and must be identical on every platform. It:
 5. Removes board items referencing missing tasks, completed tasks, or
    missing markers (order of remaining items is preserved).
 6. Initializes `workingOn`/`logs` to `[]` when missing; caps `logs` at the
-   newest 500 entries.
+   newest 20 entries. Initializes `activityLogs` to `[]` and caps it at the
+   newest 70 (v1.3.0; a pre-v1.3.0 file gets the field added exactly once —
+   the migration is one-shot so there is no rewrite churn afterwards).
 7. Drops `workingOn` ids whose task is missing or completed.
 8. Coerces every `tasks[].text` to a string.
 9. **Never** touches `meta.updatedAt` or any timestamp that is already

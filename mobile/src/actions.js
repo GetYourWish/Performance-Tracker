@@ -11,7 +11,8 @@ import {
   generateId,
   getTaskCategory,
   calculateTaskScoreBreakdown,
-  createThreadContinuation as coreCreateThreadContinuation
+  createThreadContinuation as coreCreateThreadContinuation,
+  COMPLETION_LOG_KEEP
 } from '@performance-tracker/core'
 
 function withMeta(data, now) {
@@ -222,10 +223,13 @@ export function completeTask(data, { taskId, difficultyId, date, note }, now) {
     finalScore: breakdown.finalScore
   }
 
+  // v1.5.0: completion log window is 20 entries (user request 2026-12-02,
+  // "cap it to 20 entries"; was 500). The constant lives in core so every
+  // client + healing agree on the same number.
   const existingLogs = data.logs || []
   const updatedLogs =
-    existingLogs.length >= 500
-      ? [...existingLogs.slice(existingLogs.length - 499), logEntry]
+    existingLogs.length >= COMPLETION_LOG_KEEP
+      ? [...existingLogs.slice(existingLogs.length - (COMPLETION_LOG_KEEP - 1)), logEntry]
       : [...existingLogs, logEntry]
 
   return withMeta(

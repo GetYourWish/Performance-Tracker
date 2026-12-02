@@ -235,12 +235,12 @@ describe('actions', () => {
     expect(done.workingOn).toHaveLength(0)
   })
 
-  test('completeTask caps logs at 500 like the desktop', () => {
+  test('completeTask caps logs at 20 like the desktop (v1.5.0 window)', () => {
     const base = sampleData()
-    base.logs = Array.from({ length: 500 }, (_, i) => ({ id: 'log-' + i }))
+    base.logs = Array.from({ length: 20 }, (_, i) => ({ id: 'log-' + i }))
     const t = createTask(base, 'one more', '2026-02-01T10:00:00.000Z')
     const done = completeTask(t, { taskId: t.tasks[0].id, difficultyId: 'd-easy', date: '2026-02-01', note: '' }, '2026-02-01T12:00:00.000Z')
-    expect(done.logs).toHaveLength(500)
+    expect(done.logs).toHaveLength(20)
     expect(done.logs[done.logs.length - 1].taskText).toBe('one more')
     expect(done.logs[0].id).toBe('log-1') // oldest dropped
   })

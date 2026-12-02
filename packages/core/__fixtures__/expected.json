@@ -228,7 +228,8 @@
           "basePoints": 1,
           "finalScore": 1.1
         }
-      ]
+      ],
+      "activityLogs": []
     }
   },
   "tracker-cap-day.json": {
@@ -446,7 +447,8 @@
         }
       ],
       "workingOn": [],
-      "logs": []
+      "logs": [],
+      "activityLogs": []
     }
   },
   "tracker-legacy.json": {
@@ -528,7 +530,8 @@
       ],
       "schemaVersion": 1,
       "workingOn": [],
-      "logs": []
+      "logs": [],
+      "activityLogs": []
     }
   }
 }
