@@ -52,6 +52,15 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 24, bottom: 24, left: 0, right: 0 })
 }))
 
+// v1.7.0: the contribution bar's vibrant track is a LinearGradient — a
+// pure JS stub keeps the celebration renderable under jest without the
+// native component.
+jest.mock('expo-linear-gradient', () => ({
+  LinearGradient: function LinearGradient() {
+    return null
+  }
+}))
+
 // The chime module is fully mocked: the assertions are about WHEN it is
 // called (the "Nice!" tap), never about audio hardware.
 jest.mock('../src/completionSound.js', () => ({

@@ -1,6 +1,6 @@
 {
   "name": "@performance-tracker/mobile",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Performance Tracker for Android (Expo / React Native). Reads and writes the SAME tracker.json as the desktop app through @performance-tracker/core, synced via Syncthing. This workspace also hosts the dual-runtime drift guard: the SAME golden-fixture contract that runs under Node/Vitest must produce identical results under jest-expo (Hermes).",
   "license": "MIT",

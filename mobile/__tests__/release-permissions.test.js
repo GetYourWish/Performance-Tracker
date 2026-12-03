@@ -1,32 +1,39 @@
 // Unit tests for mobile/plugins/with-release-permissions.js
 //
 // The plugin answers the user's question "why does the app have network
-// access permissions?": the Expo bare template ships a generic permission
-// set that this fully-offline app never uses. The plugin writes a RELEASE
-// variant manifest overlay that removes them from the merged release
-// manifest while leaving debug (Metro/dev-server tooling) untouched.
+// access permissions?": the Expo bare template + our own Expo modules ship
+// a permission set this fully-offline app never uses. v1.7.0 (user request
+// 2026-12-03: "android app has odd perms and network access … fix that"):
+// the strip overlay applies to EVERY installable variant — release AND the
+// debug APKs the user installs — so no shipped build can even open a socket.
 
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const {
+  composeVariantManifest,
   composeReleaseManifest,
+  patchVariantManifest,
   ensureReleaseManifest,
   RELEASE_PERMISSIONS_TO_STRIP,
+  VARIANTS,
   TAG
 } = require('../plugins/with-release-permissions')
 
 describe('with-release-permissions plugin', () => {
-  describe('composeReleaseManifest', () => {
-    const manifest = composeReleaseManifest(RELEASE_PERMISSIONS_TO_STRIP)
+  describe('composeVariantManifest', () => {
+    const manifest = composeVariantManifest(RELEASE_PERMISSIONS_TO_STRIP, false)
 
-    test('strips exactly the five unused permissions', () => {
+    test('strips exactly the eight unused/network permissions', () => {
       expect(RELEASE_PERMISSIONS_TO_STRIP).toEqual([
         'android.permission.INTERNET',
+        'android.permission.ACCESS_NETWORK_STATE',
         'android.permission.SYSTEM_ALERT_WINDOW',
         'android.permission.VIBRATE',
         'android.permission.READ_EXTERNAL_STORAGE',
-        'android.permission.WRITE_EXTERNAL_STORAGE'
+        'android.permission.WRITE_EXTERNAL_STORAGE',
+        'android.permission.RECORD_AUDIO',
+        'android.permission.MODIFY_AUDIO_SETTINGS'
       ])
     })
 
@@ -60,9 +67,78 @@ describe('with-release-permissions plugin', () => {
       // opted out of from the app side
       expect(manifest).not.toContain('DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION')
     })
+
+    test('never removes the permissions expo-notifications NEEDS', () => {
+      // deadline reminders: posting on Android 13+ + re-registering after boot
+      expect(manifest).not.toContain('POST_NOTIFICATIONS')
+      expect(manifest).not.toContain('RECEIVE_BOOT_COMPLETED')
+    })
+
+    test('legacy composeReleaseManifest alias behaves identically', () => {
+      const legacy = composeReleaseManifest(RELEASE_PERMISSIONS_TO_STRIP)
+      expect(legacy).toContain('tools:node="remove"')
+      expect(legacy.trim().endsWith('</manifest>')).toBe(true)
+    })
   })
 
-  describe('ensureReleaseManifest', () => {
+  describe('patchVariantManifest (merging into an existing file)', () => {
+    test('null/empty contents produce a fresh overlay', () => {
+      for (const contents of [null, undefined, '', '   \n  ']) {
+        const fresh = patchVariantManifest(contents, RELEASE_PERMISSIONS_TO_STRIP, true)
+        expect(fresh).toContain('tools:node="remove"')
+        expect(fresh.trim().endsWith('</manifest>')).toBe(true)
+      }
+    })
+
+    test('adds xmlns:tools to an existing manifest root that lacks it', () => {
+      const existing = '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n</manifest>'
+      const patched = patchVariantManifest(existing, RELEASE_PERMISSIONS_TO_STRIP, true)
+      expect(patched).toContain('xmlns:tools="http://schemas.android.com/tools"')
+      expect(patched).toContain('android.permission.INTERNET" tools:node="remove"')
+      // the root element is still a single well-formed manifest
+      expect(patched.split('<manifest').length - 1).toBe(1)
+    })
+
+    test('upgrades a plain permission declaration to a removal', () => {
+      const existing =
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n' +
+        '    <uses-permission android:name="android.permission.INTERNET"/>\n' +
+        '</manifest>'
+      const patched = patchVariantManifest(existing, RELEASE_PERMISSIONS_TO_STRIP, false)
+      expect(patched).toContain(
+        '<uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>'
+      )
+      expect(patched).not.toMatch(
+        /<uses-permission android:name="android.permission.INTERNET"\s*\/>/
+      )
+    })
+
+    test('preserves existing application settings (Expo template debug case)', () => {
+      const existing =
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n' +
+        '    <application android:usesCleartextTraffic="true" tools:targetApi="34"/>\n' +
+        '</manifest>'
+      const patched = patchVariantManifest(existing, RELEASE_PERMISSIONS_TO_STRIP, true)
+      // the template's own application element survives untouched
+      expect(patched).toContain('android:usesCleartextTraffic="true"')
+      // and every permission gained a removal line
+      for (const p of RELEASE_PERMISSIONS_TO_STRIP) {
+        expect(patched).toContain('"' + p + '" tools:node="remove"')
+      }
+    })
+
+    test('is idempotent — patching twice changes nothing', () => {
+      const existing =
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n' +
+        '    <application android:usesCleartextTraffic="true" tools:targetApi="34"/>\n' +
+        '</manifest>'
+      const once = patchVariantManifest(existing, RELEASE_PERMISSIONS_TO_STRIP, true)
+      const twice = patchVariantManifest(once, RELEASE_PERMISSIONS_TO_STRIP, true)
+      expect(twice).toBe(once)
+    })
+  })
+
+  describe('ensureReleaseManifest (both variants)', () => {
     let tmpDir
     beforeEach(() => {
       tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-release-perms-'))
@@ -71,42 +147,55 @@ describe('with-release-permissions plugin', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     })
 
-    test('writes the overlay into app/src/release/, creating the dir', () => {
-      const manifestPath = ensureReleaseManifest(tmpDir)
-      expect(manifestPath).toBe(path.join(tmpDir, 'app', 'src', 'release', 'AndroidManifest.xml'))
-      const contents = fs.readFileSync(manifestPath, 'utf8')
-      expect(contents).toContain('android.permission.INTERNET" tools:node="remove')
-      expect(contents.startsWith('<!-- ' + TAG)).toBe(true)
+    test('writes the overlay into release AND debug variant dirs', () => {
+      const releasePath = ensureReleaseManifest(tmpDir)
+      expect(releasePath).toBe(path.join(tmpDir, 'app', 'src', 'release', 'AndroidManifest.xml'))
+      const debugPath = path.join(tmpDir, 'app', 'src', 'debug', 'AndroidManifest.xml')
+      for (const p of [releasePath, debugPath]) {
+        const contents = fs.readFileSync(p, 'utf8')
+        expect(contents).toContain('android.permission.INTERNET" tools:node="remove')
+        expect(contents).toContain('android.permission.MODIFY_AUDIO_SETTINGS" tools:node="remove')
+        expect(contents.startsWith('<!-- ' + TAG)).toBe(true)
+      }
     })
 
     test('is idempotent — rewriting produces identical contents', () => {
       ensureReleaseManifest(tmpDir)
-      const first = fs.readFileSync(
-        path.join(tmpDir, 'app', 'src', 'release', 'AndroidManifest.xml'),
-        'utf8'
+      const paths = VARIANTS.map(v =>
+        path.join(tmpDir, 'app', 'src', v, 'AndroidManifest.xml')
       )
+      const first = paths.map(p => fs.readFileSync(p, 'utf8'))
       ensureReleaseManifest(tmpDir)
-      const second = fs.readFileSync(
-        path.join(tmpDir, 'app', 'src', 'release', 'AndroidManifest.xml'),
-        'utf8'
-      )
-      expect(second).toBe(first)
+      const second = paths.map(p => fs.readFileSync(p, 'utf8'))
+      expect(second).toEqual(first)
     })
 
-    test('never touches the main or debug manifests', () => {
-      const mainDir = path.join(tmpDir, 'app', 'src', 'main')
+    test('merges into an existing debug manifest without destroying it', () => {
       const debugDir = path.join(tmpDir, 'app', 'src', 'debug')
-      fs.mkdirSync(mainDir, { recursive: true })
       fs.mkdirSync(debugDir, { recursive: true })
-      const mainManifest = path.join(mainDir, 'AndroidManifest.xml')
       const debugManifest = path.join(debugDir, 'AndroidManifest.xml')
+      fs.writeFileSync(
+        debugManifest,
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n' +
+          '    <application android:usesCleartextTraffic="true" tools:targetApi="34"/>\n' +
+          '</manifest>\n'
+      )
+      ensureReleaseManifest(tmpDir)
+      const contents = fs.readFileSync(debugManifest, 'utf8')
+      expect(contents).toContain('android:usesCleartextTraffic="true"')
+      expect(contents).toContain('android.permission.INTERNET" tools:node="remove"')
+      expect(contents.trim().endsWith('</manifest>')).toBe(true)
+    })
+
+    test('never touches the main manifest', () => {
+      const mainDir = path.join(tmpDir, 'app', 'src', 'main')
+      fs.mkdirSync(mainDir, { recursive: true })
+      const mainManifest = path.join(mainDir, 'AndroidManifest.xml')
       fs.writeFileSync(mainManifest, '<manifest>MAIN</manifest>')
-      fs.writeFileSync(debugManifest, '<manifest>DEBUG</manifest>')
 
       ensureReleaseManifest(tmpDir)
 
       expect(fs.readFileSync(mainManifest, 'utf8')).toBe('<manifest>MAIN</manifest>')
-      expect(fs.readFileSync(debugManifest, 'utf8')).toBe('<manifest>DEBUG</manifest>')
     })
   })
 })

@@ -46,6 +46,37 @@ be identical:
 When in doubt: implement it on both platforms, or ask the user before
 shipping it on one.
 
+## Offline by design — no ports, no network, ever (user request 2026-12-03)
+
+**Neither the desktop app nor the Android app may open any ports, listen,
+connect, send, or receive any data. Both apps must be completely offline
+and impossible to connect to the internet. The ONLY thing that moves
+`tracker.json` between devices is the external syncing service (e.g.
+Syncthing) — separate software the apps never talk to.**
+
+- No HTTP requests, no fetch, no telemetry, no analytics, no update checks,
+  no remote content, no WebSockets, no listening sockets, no outbound
+  connections — nothing. If a new dependency needs the network, that is a
+  red flag: drop it or replace it. Do not add `electron-updater`,
+  `expo-updates`, analytics SDKs, or any permission/manifest entry that
+  implies connectivity.
+- **Android**: the merged manifest of EVERY shipped variant (debug AND
+  release) must declare no network permissions — enforced by
+  `mobile/plugins/with-release-permissions.js`, which strips INTERNET /
+  ACCESS_NETWORK_STATE (and other unused template/Expo-module baggage) from
+  all variants via `tools:node="remove"` overlays. With no INTERNET
+  permission, the OS itself blocks every socket — the offline rule is
+  structural, not aspirational. Keep POST_NOTIFICATIONS and
+  RECEIVE_BOOT_COMPLETED: the deadline reminders need them.
+- **Desktop (Electron)**: keep the existing zero-network guards in
+  `electron/main.cjs` (permission handler denies everything, navigation
+  allow-list of own file:// pages only, window.open refused) and never add
+  listeners, servers, or remote URLs. Watchdog file-watching for external
+  changes is LOCAL filesystem watching only — allowed, it is not network.
+- Local file access (tracker.json, Tracker Backups, the Android SAF folder)
+  is not network and stays allowed; anything that talks to another process
+  or machine is not.
+
 ## Definition of done for any change
 
 1. Both apps updated (or a written, user-approved platform exception).

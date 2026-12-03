@@ -21,8 +21,22 @@
 //     Animated.Value + per-piece interpolations built up front) and is
 //     released with the popup — nothing is cached or hoarded
 
+// v1.7.0 behavior (user request 2026-12-03 #2, BOTH platforms):
+//   - the pointer notches on the bar are GONE; the main line itself is now
+//     a vibrant violet→pink→amber gradient (expo-linear-gradient, already a
+//     dependency)
+//   - NO dim/scrim behind the card ("no need to have the blurry overlay")
+//   - on the "Nice!" tap the Modal vanishes IMMEDIATELY and only the
+//     confetti remains — as a plain absolute View with pointerEvents="none",
+//     NOT inside a Modal, so it cannot block a single touch: the app is
+//     fully interactive while the storm flies (no more staring at a dead
+//     overlay waiting for the animation to end)
+//   - the chime plays as the FIRST statement of the tap handler — the
+//     exact moment of the click, never when the animation stops
+
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, Modal, Dimensions, Animated, Easing } from 'react-native'
+import { LinearGradient } from 'expo-linear-gradient'
 import { FilledButton } from './ui.js'
 import { buildConfettiPlan, difficultyIntensity } from '../confetti.js'
 import {
@@ -136,14 +150,15 @@ export function CompletionCelebration({ theme, celebration, onDone }) {
   const title = categoryName ? `${categoryName} task completed !` : 'Task completed !'
 
   // ---- the ONLY exit: the "Nice!" button --------------------------------
-  // Chime + confetti burst; the card vanishes immediately and the storm
-  // takes the screen. The whole celebration cleans itself up after the
-  // LAST piece has finished rising (timer-driven — the same lifecycle the
-  // desktop popup uses), so the storm never lingers and never leaks.
+  // The chime is issued as the VERY FIRST statement — the exact moment of
+  // the tap, before any animation starts, never when it stops. The card and
+  // the Modal vanish immediately; the storm flies on a non-blocking layer
+  // (see the burst render below) and unmounts after the last piece. Nothing
+  // is cached or hoarded — every celebration is released with it.
   const handleNice = () => {
     if (bursting) return
-    setBursting(true)
     playCompletionSound()
+    setBursting(true)
     progress.setValue(0)
     Animated.timing(progress, {
       toValue: 1,
@@ -157,6 +172,39 @@ export function CompletionCelebration({ theme, celebration, onDone }) {
     }, plan.durationMs)
   }
 
+  // ---- the storm layer: OUTSIDE any Modal, blocking NOTHING --------------
+  // v1.7.0: while bursting there is no Modal, no scrim, nothing that can
+  // intercept a touch — just an absolute full-screen View with
+  // pointerEvents="none" (the confetti is purely cosmetic; the app behind
+  // it is fully interactive). It unmounts itself via onDone once the last
+  // piece has finished rising.
+  if (bursting) {
+    return (
+      <View
+        pointerEvents="none"
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+      >
+        {plan.pieces.map((p, i) => (
+          <Animated.View
+            key={i}
+            style={[
+              pieceStyles[i],
+              {
+                position: 'absolute',
+                top: 0,
+                left: `${p.leftPct}%`,
+                width: p.width,
+                height: p.height,
+                backgroundColor: p.color,
+                borderRadius: p.round ? 5 : 2
+              }
+            ]}
+          />
+        ))}
+      </View>
+    )
+  }
+
   return (
     <Modal
       transparent
@@ -168,23 +216,23 @@ export function CompletionCelebration({ theme, celebration, onDone }) {
       <View
         style={{
           flex: 1,
-          backgroundColor: theme.scrim,
+          // v1.7.0: NO scrim — "no need to have the blurry overlay". The
+          // card floats on its own shadow; nothing dims or blurs the app.
           alignItems: 'center',
           justifyContent: 'center',
           padding: SPACING.xl
         }}
       >
-        {!bursting && (
-          <View
-            style={{
-              width: '100%',
-              maxWidth: 400,
-              backgroundColor: theme.bgPrimary,
-              borderRadius: RADIUS.lg,
-              padding: SPACING.xl,
-              alignItems: 'center'
-            }}
-          >
+        <View
+          style={{
+            width: '100%',
+            maxWidth: 400,
+            backgroundColor: theme.bgPrimary,
+            borderRadius: RADIUS.lg,
+            padding: SPACING.xl,
+            alignItems: 'center'
+          }}
+        >
             {/* title */}
             <Text style={{ color: theme.textPrimary, fontSize: 19, fontWeight: '700', textAlign: 'center', marginBottom: SPACING.md }}>
               {title}
@@ -202,8 +250,9 @@ export function CompletionCelebration({ theme, celebration, onDone }) {
               </View>
             </View>
 
-            {/* horizontal contribution bar:
-                [everything else today |‾‾ this task ‾‾|notches] */}
+            {/* horizontal contribution bar (v1.7.0: pointers REMOVED, the
+                main line is a vibrant violet→pink→amber gradient — desktop
+                CSS parity): [‾‾ vibrant track ‾‾|## this task's share ##] */}
             <View
               style={{
                 width: '100%',
@@ -216,13 +265,14 @@ export function CompletionCelebration({ theme, celebration, onDone }) {
                 backgroundColor: theme.bgTertiary
               }}
             >
-              <View style={{ flex: Math.max(1 - segmentShare, 0.001), backgroundColor: theme.bgSecondary }} />
+              <LinearGradient
+                colors={['#7c3aed', '#db2777', '#f59e0b']}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={{ flex: Math.max(1 - segmentShare, 0.001) }}
+              />
               {finalScore > 0 ? (
-                <View style={{ flex: Math.max(segmentShare, 0.001), backgroundColor: accent }}>
-                  {/* pointer notches on BOTH ends of the segment */}
-                  <View style={{ position: 'absolute', left: 1, top: 7, width: 4, height: 12, borderRadius: 2, backgroundColor: theme.textPrimary }} />
-                  <View style={{ position: 'absolute', right: 1, top: 7, width: 4, height: 12, borderRadius: 2, backgroundColor: theme.textPrimary }} />
-                </View>
+                <View style={{ flex: Math.max(segmentShare, 0.001), backgroundColor: accent }} />
               ) : null}
             </View>
 
@@ -243,30 +293,6 @@ export function CompletionCelebration({ theme, celebration, onDone }) {
               style={{ minWidth: 140 }}
             />
           </View>
-        )}
-
-        {/* the confetti storm — rendered ONLY while bursting; every piece
-            rises bottom→top with its own drift + spin; unmounting releases
-            all interpolations — nothing is kept for the next celebration */}
-        {bursting &&
-          plan.pieces.map((p, i) => (
-            <Animated.View
-              key={i}
-              pointerEvents="none"
-              style={[
-                pieceStyles[i],
-                {
-                  position: 'absolute',
-                  top: 0,
-                  left: `${p.leftPct}%`,
-                  width: p.width,
-                  height: p.height,
-                  backgroundColor: p.color,
-                  borderRadius: p.round ? 5 : 2
-                }
-              ]}
-            />
-          ))}
       </View>
     </Modal>
   )

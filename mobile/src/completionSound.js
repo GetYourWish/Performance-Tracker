@@ -1,33 +1,42 @@
 // completionSound.js — the Android completion chime (v1.6.0, mobile
-// parity with desktop/src/completionSound.js per AGENT.md).
+// parity with desktop/src/completionSound.js per AGENT.md; v1.7.0 rewrites
+// the player plumbing after the user-reported "no sound on Android" bug).
 //
 // User request (2026-12-02): a satisfying chime the user feels when they
 // finish a task. User request (2026-12-03): "the sound must only play when
 // i click on the button not when i complete the task" — so this module is
-// invoked by the "Nice!" button, never by the completion flow itself.
+// invoked by the "Nice!" tap, never by the completion flow itself.
+// User request (2026-12-03 #2): "no sound is played on the android app
+// when clicking on nice, must fix this" — root cause (expo/expo#34555):
+// on Android RELEASE builds, handing the raw `require()` asset module to
+// createAudioPlayer() resolves to a malformed "/file:/data/…" path and the
+// native player throws FileNotFoundException — SILENTLY, because every
+// failure here is swallowed to never break the completion flow. The v1.7.0
+// fix resolves the bundled WAV through expo-asset FIRST (downloaded to the
+// app-private filesystem), strips the file:// scheme, and passes the raw
+// absolute path to the player — the workaround documented in expo#34555.
 //
-// The desktop synthesizes the chime with Web Audio (no asset). React
-// Native has no Web Audio, so the SAME musical design (a C5-E5-G5-C6
-// ascending major arpeggio with bell-like exponential decay and an octave
-// shimmer — see scripts/gen-chime.py in the repository history) is bundled
-// as a small WAV asset and played through expo-audio.
+// Two extra hardening measures (both from upstream expo-audio issues):
+//   - setAudioModeAsync is awaited BEFORE the player is created (mode
+//     changes after creation were part of the silent-release reports);
+//   - the chime WAV is padded to 1.5s: sounds shorter than ~1s are known
+//     to fail on their FIRST play on Android (expo/expo#42814) — and since
+//     the player is freshly created per celebration (see below), every tap
+//     is a first play.
 //
 // Lifecycle (pre-warm without hoarding — user request 2026-12-03):
 //   prepareCompletionSound() is called while the celebration popup is on
-//   screen, so the player exists and playback starts the instant "Nice!"
-//   is tapped. releaseCompletionSound() drops the player when the
+//   screen, so the source is resolved and the player exists the instant
+//   "Nice!" is tapped. releaseCompletionSound() drops the player when the
 //   celebration ends — nothing is cached between celebrations.
 //
-// Everything degrades to silence: if expo-audio is unavailable, the asset
-// cannot be loaded, or playback throws, the completion flow must never
-// break because of audio. That also keeps jest renders silent.
+// Everything degrades to silence: if expo-audio / expo-asset are
+// unavailable, or the asset cannot be resolved, playback failures must
+// never break the completion flow. That also keeps jest renders silent.
 
 let currentPlayer = null
 let expoAudio = null
 let modeSet = false
-// lazily-resolved asset: require() of the WAV is static in the bundle;
-// resolving it at call time keeps import-time side effects at zero
-let chimeAsset = null
 
 function loadExpoAudio() {
   if (expoAudio !== null) return expoAudio
@@ -41,6 +50,36 @@ function loadExpoAudio() {
 }
 
 /**
+ * Resolve the bundled chime WAV into a source the ANDROID player can
+ * actually open (expo#34555 workaround). expo-asset copies the bundled
+ * file into the app-private filesystem; the file:// scheme is stripped and
+ * the raw absolute path handed over as { uri }. Falls back to the raw
+ * asset module when expo-asset is unavailable (dev tooling / jest).
+ */
+async function resolveChimeSource() {
+  try {
+    // eslint-disable-next-line global-require -- lazy asset resolution
+    const { Asset } = require('expo-asset')
+    // eslint-disable-next-line global-require -- lazy asset resolution
+    const mod = require('../assets/completion-chime.wav')
+    const asset = Asset.fromModule(mod)
+    if (!asset.downloaded) {
+      await asset.downloadAsync()
+    }
+    const localUri = asset.localUri
+    if (typeof localUri === 'string' && localUri.length > 0) {
+      // The native layer chokes on the file:// scheme ("/file:/data/…" —
+      // expo#34555): pass the raw absolute path instead.
+      const rawPath = localUri.replace(/^file:\/\//, '')
+      return { uri: rawPath }
+    }
+  } catch (e) {
+    // fall through to the plain module id
+  }
+  return require('../assets/completion-chime.wav')
+}
+
+/**
  * Pre-warm the player while the popup is visible (so the "Nice!" tap is
  * instant). Safe to call repeatedly; no-op without expo-audio.
  */
@@ -49,15 +88,22 @@ export async function prepareCompletionSound() {
   if (!api || typeof api.createAudioPlayer !== 'function') return false
   if (currentPlayer) return true
   try {
-    if (!chimeAsset) {
-      // eslint-disable-next-line global-require -- lazy asset resolution
-      chimeAsset = require('../assets/completion-chime.wav')
-    }
-    currentPlayer = api.createAudioPlayer(chimeAsset)
-    // chime even when the device is in silent mode (a reward, not an alarm)
+    // Audio mode BEFORE the player exists (v1.7.0 — mode changes racing a
+    // live player were part of the silent-Android reports).
     if (!modeSet && typeof api.setAudioModeAsync === 'function') {
       modeSet = true
-      api.setAudioModeAsync({ playsInSilentMode: true }).catch(() => {})
+      try {
+        // chime even when the device is in silent mode (a reward, not an alarm)
+        await api.setAudioModeAsync({ playsInSilentMode: true })
+      } catch (e) {
+        /* best effort — playback does not depend on the mode */
+      }
+    }
+    const source = await resolveChimeSource()
+    currentPlayer = api.createAudioPlayer(source)
+    // explicit full volume (some OEM states restore players at 0)
+    if (currentPlayer && currentPlayer.volume !== undefined) {
+      try { currentPlayer.volume = 1 } catch (e) { /* read-only on some builds */ }
     }
     return true
   } catch (e) {
@@ -67,8 +113,10 @@ export async function prepareCompletionSound() {
 }
 
 /**
- * Play the chime (the "Nice!" tap). Restarts from the beginning when the
- * player was already used. Returns true when playback was actually issued.
+ * Play the chime (the "Nice!" tap — the very FIRST statement of the tap
+ * handler, so it fires the moment of the click, never at animation end).
+ * Restarts from the beginning when the player was already used. Returns
+ * true when playback was actually issued.
  */
 export function playCompletionSound() {
   if (!currentPlayer) {
@@ -85,8 +133,13 @@ function startPlayer() {
   const p = currentPlayer
   if (!p) return false
   try {
-    // restart from the top for repeated celebrations
-    if (typeof p.currentTime === 'number' && p.duration && p.currentTime > 0) {
+    // restart from the top for repeated celebrations: seekTo(0) before
+    // play() is the documented replay pattern (expo-audio; the player sits
+    // at STATE_ENDED after a finished playback and currentTime setter
+    // support differs per platform).
+    if (typeof p.seekTo === 'function') {
+      try { p.seekTo(0) } catch (e) { /* best effort */ }
+    } else if (typeof p.currentTime === 'number' && p.currentTime > 0) {
       try { p.currentTime = 0 } catch (e) { /* best effort seek */ }
     }
     if (typeof p.play === 'function') p.play()

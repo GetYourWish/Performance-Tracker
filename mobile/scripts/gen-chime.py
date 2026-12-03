@@ -3,8 +3,15 @@
 
 Same musical design as the desktop Web Audio chime (desktop/src/completionSound.js):
 a C5-E5-G5-C6 ascending major arpeggio, bell-like exponential decay, a soft
-octave shimmer above each note, gently detuned fundamentals. ~1.2s total.
+octave shimmer above each note, gently detuned fundamentals. ~1.2s of
+sound + padding to 1.5s total.
 Output: mobile/assets/completion-chime.wav (16-bit PCM mono, 44.1kHz).
+
+TOTAL is 1.5s DELIBERATELY (v1.7.0): the chime itself ends at ~1.12s, but
+Android expo-audio is known to fail on the FIRST play of sounds shorter
+than ~1 second (expo/expo#42814) — and since the app creates a fresh player
+per celebration (no hoarding), every "Nice!" tap is a first play. The
+0.4s of trailing silence costs nothing audible and buys that safety margin.
 """
 import math
 import wave
@@ -19,7 +26,7 @@ NOTES = [
     (783.99, 0.18, 0.55, 0.30),   # G5
     (1046.50, 0.27, 0.85, 0.35),  # C6 (the pay-off)
 ]
-TOTAL = 1.25
+TOTAL = 1.5  # >= 1s always — see module docstring (expo/expo#42814)
 # tiny 2-cent upward glissando sparkle per note (desktop parity)
 GLISS = 1.002
 

@@ -3944,21 +3944,20 @@ button.task-deadline-chip:hover {
 /* === v1.5.0 — Completion Celebration popup + chime === */
 /* (user request 2026-12-02: "(task category) task completed !" message,
    day score, and a horizontal bar showing the task's share of the whole
-   daily score with pointers at both ends of the segment) */
+   daily score. v1.7.0, user request 2026-12-03 #2: NO dim/blur scrim — the
+   card floats over the UI; the "pointer notches" are gone and the track
+   got a vibrant gradient) */
 .celebration-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.35);
+  /* v1.7.0: deliberately NO background/scrim — "no need to have the
+     blurry overlay". Nothing here dims, blurs or covers the app; the card
+     stands on its own strong shadow. (It also means nothing can linger
+     over the UI: the layer unmounts the moment "Nice!" is clicked.) */
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1200; /* above every other popup so the reward is never buried */
-  animation: celebration-fade-in 220ms ease-out;
-}
-
-@keyframes celebration-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 .celebration-popup {
@@ -3967,7 +3966,9 @@ button.task-deadline-chip:hover {
   border-radius: var(--radius-lg);
   width: 100%;
   max-width: 420px; /* "medium sized" — deliberately smaller than modals */
-  box-shadow: var(--shadow-lg), 0 0 0 1px var(--glass-border);
+  /* no scrim behind it (v1.7.0) — the shadow alone carries the card */
+  box-shadow: var(--shadow-lg), 0 24px 64px rgba(0, 0, 0, 0.35),
+    0 0 0 1px var(--glass-border);
   text-align: center;
   animation: celebration-pop 320ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
@@ -4013,10 +4014,11 @@ button.task-deadline-chip:hover {
   border-radius: 999px;
 }
 
-/* The horizontal contribution bar:
-   [everything else today ▸|‾‾ this task ‾‾|◂ still empty]
-   The full track = the day total AFTER this task; the gradient segment =
-   this task's share, with pointer notches on both ends. */
+/* The horizontal contribution bar (v1.7.0: pointers REMOVED, track now
+   vibrant — user request 2026-12-03 #2):
+   [‾‾ vibrant violet→pink→amber track ‾‾|## this task's share ##]
+   The full track = the day total AFTER this task; the gradient segment at
+   the end = this task's share of it. */
 .celebration-bar {
   position: relative;
   height: 26px;
@@ -4028,9 +4030,13 @@ button.task-deadline-chip:hover {
   margin: 0 2px 8px;
 }
 
+/* the main line itself — "a bit of a vibrant color" (v1.7.0) */
 .celebration-bar-rest {
-  background: var(--bg-secondary);
   height: 100%;
+  background: linear-gradient(90deg,
+    #7c3aed,
+    #db2777 55%,
+    #f59e0b);
 }
 
 .celebration-bar-segment {
@@ -4039,6 +4045,7 @@ button.task-deadline-chip:hover {
   background: linear-gradient(90deg,
     var(--accent-color, #60a5fa),
     color-mix(in srgb, var(--accent-color, #60a5fa) 55%, #ffffff));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent-color, #60a5fa) 60%, transparent);
   animation: celebration-segment-grow 600ms cubic-bezier(0.22, 1, 0.36, 1);
   transform-origin: right center;
 }
@@ -4047,21 +4054,6 @@ button.task-deadline-chip:hover {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
-
-/* Pointer notches at BOTH ends of the task's segment */
-.celebration-pointer {
-  position: absolute;
-  top: 50%;
-  width: 4px;
-  height: 12px;
-  background: var(--text-primary);
-  border-radius: 2px;
-  transform: translateY(-50%);
-  box-shadow: 0 0 0 1px var(--bg-primary);
-}
-
-.celebration-pointer-left { left: 1px; }
-.celebration-pointer-right { right: 1px; }
 
 .celebration-bar-caption {
   display: flex;

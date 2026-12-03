@@ -26,10 +26,26 @@
 //     with the component when the celebration ends. Nothing lives at
 //     module level, nothing survives the celebration.
 //
+// User request (2026-12-03 #2 — v1.7.0):
+//   - "no need to have the blurry overlay" → NO dim/blur scrim at all: the
+//     card floats over the UI (the app behind stays visible and, once
+//     "Nice!" is clicked, instantly fully interactive).
+//   - "the pointers are not necessary anymore just get rid of them but give
+//     the main horizontal line a bit of a vibrant color too" → the pointer
+//     notches are gone; the contribution bar's track is now a vibrant
+//     violet→pink→amber gradient.
+//   - "make the completion sound play the moment we click on the button not
+//     when the animation stops" → playCompletionSound() is the FIRST
+//     statement of the click handler, scheduled before the confetti DOM is
+//     even mounted, and never at animation end.
+//   - "the confetti is gone but even then the overlay remains and stops me
+//     from doing anything" → while the storm flies, ONLY the
+//     pointer-events:none confetti layer remains (no overlay, no scrim,
+//     nothing that can block a click); it self-cleans after the storm.
+//
 // The bar's full width = the day's TOTAL score AFTER this task; the final
-// segment (with pointer notches on both ends) = this task's contribution.
-// In the user's example: 15 added to 45 → day total 60, segment = 15/60 =
-// 25% of the line.
+// segment = this task's contribution. In the user's example: 15 added to
+// 45 → day total 60, segment = 15/60 = 25% of the line.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { playCompletionSound } from '../completionSound'
 import { buildConfettiPlan, difficultyIntensity } from '../confetti'
@@ -84,24 +100,57 @@ function CompletionCelebration({ celebration, onDone }) {
   // "Task completed !" (no doubled word).
   const title = categoryName ? `${categoryName} task completed !` : 'Task completed !'
 
-  // The ONLY exit (user request 2026-12-03): the "Nice!" button click —
-  // chime + confetti burst. The card vanishes immediately and the storm
-  // takes the screen; the whole celebration cleans itself up once the last
-  // piece has finished rising.
+  // The ONLY exit (user request 2026-12-03): the "Nice!" button click. The
+  // chime is issued as the VERY FIRST statement of the handler — the exact
+  // moment of the click, before the confetti DOM mounts, never when the
+  // animation stops. The card vanishes immediately, the storm takes the
+  // screen through a pointer-events:none layer that blocks NOTHING, and the
+  // layer removes itself once the last piece has finished rising.
   const handleNice = () => {
     if (bursting) return
-    setBursting(true)
     playCompletionSound()
+    setBursting(true)
     burstTimerRef.current = setTimeout(() => {
       burstTimerRef.current = null
       onDone()
     }, plan.durationMs)
   }
 
+  // v1.7.0 — two mutually exclusive states, so NOTHING lingers:
+  //   not bursting → the persistent card, floating with NO scrim/overlay
+  //                  (user request 2026-12-03 #2);
+  //   bursting     → ONLY the confetti storm on a fixed,
+  //                  pointer-events:none layer that cannot block a single
+  //                  click — the app is fully interactive while it flies,
+  //                  and the layer unmounts after the last piece (onDone).
+  if (bursting) {
+    return (
+      <div className="confetti-overlay" aria-hidden="true">
+        {plan.pieces.map((p, i) => (
+          <span
+            key={i}
+            className={`confetti-piece${p.round ? ' confetti-piece-round' : ''}`}
+            style={{
+              left: `${p.left}%`,
+              width: `${p.width}px`,
+              height: `${p.height}px`,
+              backgroundColor: p.color,
+              animationDuration: `${p.duration}s`,
+              animationDelay: `${p.delay}s`,
+              // consumed by the confetti-rise keyframes
+              ['--confetti-dx']: `${p.dx}vw`,
+              ['--confetti-spin']: `${p.spin}deg`,
+              ['--confetti-sway']: `${p.sway * 16}px`
+            }}
+          />
+        ))}
+      </div>
+    )
+  }
+
   return (
     <div className="celebration-overlay" role="dialog" aria-label={title}>
-      {!bursting && (
-        <div className="celebration-popup">
+      <div className="celebration-popup">
         {/* title row */}
         <h3 className="celebration-title">{title}</h3>
 
@@ -113,7 +162,9 @@ function CompletionCelebration({ celebration, onDone }) {
           <span className="celebration-task-chip">+{formatPts(finalScore)}</span>
         </div>
 
-        {/* horizontal contribution visualization: [ rest of today |## this task ##| ] */}
+        {/* horizontal contribution visualization: [ vibrant track |## this task ##| ]
+            v1.7.0: no more pointer notches (user request 2026-12-03 #2) —
+            the main line itself is now a vibrant violet→pink→amber gradient. */}
         <div className="celebration-bar" aria-hidden="true">
           {restPct > 0 && (
             <div
@@ -125,12 +176,7 @@ function CompletionCelebration({ celebration, onDone }) {
             <div
               className="celebration-bar-segment"
               style={{ width: `${segmentPct}%` }}
-            >
-              {/* pointers on BOTH ends of the segment — the extremities
-                  of this task's contribution */}
-              <span className="celebration-pointer celebration-pointer-left" />
-              <span className="celebration-pointer celebration-pointer-right" />
-            </div>
+            />
           )}
         </div>
 
@@ -145,37 +191,7 @@ function CompletionCelebration({ celebration, onDone }) {
         <button className="celebration-close-btn" onClick={handleNice}>
           Nice!
         </button>
-        </div>
-      )}
-
-      {/* v1.6.0 — the confetti storm. Pure CSS keyframe animation over the
-          pre-built plan: each piece rises from the bottom edge to above the
-          top (≈115vh) with its own drift, spin and stagger, so a
-          max-difficulty task fills almost the whole screen. Rendered only
-          while bursting; unmounting the overlay releases every piece —
-          nothing is kept for the next celebration. */}
-      {bursting && (
-        <div className="confetti-overlay" aria-hidden="true">
-          {plan.pieces.map((p, i) => (
-            <span
-              key={i}
-              className={`confetti-piece${p.round ? ' confetti-piece-round' : ''}`}
-              style={{
-                left: `${p.left}%`,
-                width: `${p.width}px`,
-                height: `${p.height}px`,
-                backgroundColor: p.color,
-                animationDuration: `${p.duration}s`,
-                animationDelay: `${p.delay}s`,
-                // consumed by the confetti-rise keyframes
-                ['--confetti-dx']: `${p.dx}vw`,
-                ['--confetti-spin']: `${p.spin}deg`,
-                ['--confetti-sway']: `${p.sway * 16}px`
-              }}
-            />
-          ))}
-        </div>
-      )}
+      </div>
     </div>
   )
 }
